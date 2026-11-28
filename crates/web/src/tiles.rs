@@ -66,8 +66,6 @@ const NOTE_CHAR: f64 = 6.7;
 const FADED: f64 = 0.22;
 /// How opaque a node's tile stays when a highlight leaves it out.
 const FADED_TILE: f64 = 0.3;
-/// How much of the down or drain color the free cores of a node that is out keep.
-const OUT: f64 = 0.4;
 
 /// A rectangle in CSS pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -756,12 +754,7 @@ impl Ink<'_> {
 
     /// The color of a free cell on `node`: dimmed down or drain on a node that is out.
     fn empty(&self, node: &Node) -> Rgb {
-        let free = Self::rgb(&self.theme.state.free);
-        self.theme
-            .state
-            .out(node)
-            .map(Rgb::of)
-            .map_or(free, |color| color.fade(free, OUT))
+        Rgb::of(&self.theme.free(node))
     }
 
     /// The color of a cell held by `owner`, or `empty` when no one holds it.

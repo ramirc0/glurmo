@@ -260,6 +260,42 @@ pub struct Fonts {
 }
 
 impl Theme {
+    /// The color of a core no job holds on `node`: free, or the node's trouble color dimmed toward free
+    /// on a node that is out of service.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # let theme = r##"{
+    /// #     "name": "Mono",
+    /// #     "ui": {"base": "#000000", "surface": "#111111", "overlay": "#222222",
+    /// #            "muted": "#646464", "subtle": "#909090", "text": "#ffffff"},
+    /// #     "state": {"free": "#000000", "down": "#ff0000", "drain": "#ffff00"},
+    /// #     "users": [], "fonts": {"sans": "Hanken Grotesk", "mono": "CommitMono Nerd Font"}
+    /// # }"##;
+    /// # let node = r#"{
+    /// #     "name": "z1001", "partitions": ["5days"], "state": "idle", "flags": [], "state_raw": "IDLE",
+    /// #     "reason": null, "cpus": 8, "cpus_alloc": 0, "sockets": 1, "cores": 4, "load": 0.0,
+    /// #     "mem_mb": 64000, "mem_alloc_mb": 0, "mem_free_mb": 60000, "gpus": 0, "gpus_used": 0,
+    /// #     "gpu_model": null, "features": []
+    /// # }"#;
+    /// use glurmo_model::theme::Theme;
+    /// use glurmo_model::{Node, NodeState};
+    ///
+    /// let theme: Theme = serde_json::from_str(theme).unwrap();
+    /// let mut node: Node = serde_json::from_str(node).unwrap();
+    /// assert_eq!(String::from(theme.free(&node)), "#000000");
+    /// node.state = NodeState::Down;
+    /// assert_eq!(String::from(theme.free(&node)), "#660000");
+    /// ```
+    #[must_use]
+    pub fn free(&self, node: &Node) -> Color {
+        self.state.out(node).map_or_else(
+            || self.state.free.clone(),
+            |out| out.mix(&self.state.free, 0.6),
+        )
+    }
+
     /// The color of holders the palette gives none of their own when it names no rest color: a quiet one
     /// between the muted text and free cores.
     ///
