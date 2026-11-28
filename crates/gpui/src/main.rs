@@ -1,5 +1,6 @@
 //! glurmo's desktop view: a native window, drawn with gpui, that follows the server named by its one
-//! argument, by default `http://127.0.0.1:8765`.
+//! argument, by default `http://127.0.0.1:8765`. `RUST_LOG=info` logs what it does, such as the GPU it
+//! draws with.
 
 mod colors;
 mod dashboard;
@@ -12,7 +13,7 @@ mod tiles;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use http_client::HttpClient;
 
 use crate::dashboard::Dashboard;
@@ -37,6 +38,11 @@ fn run(http: Arc<dyn HttpClient>, server: String) {
             let bounds = Bounds::centered(None, size(px(1600.), px(1000.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("glurmo".into()),
+                    ..TitlebarOptions::default()
+                }),
+                app_id: Some("glurmo".to_owned()),
                 ..WindowOptions::default()
             };
             cx.open_window(options, |_, cx| {
@@ -66,6 +72,7 @@ fn add_fonts(cx: &mut App) {
 }
 
 fn main() {
+    env_logger::init();
     let server = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
