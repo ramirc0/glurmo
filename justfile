@@ -109,3 +109,20 @@ gpui-lint:
     cd crates/gpui && cargo clippy --no-default-features --all-targets -- -D warnings
     cd crates/gpui && cargo clippy --target wasm32-unknown-unknown -- -D warnings
     cd crates/gpui && cargo test --no-default-features
+
+# Replay the busy fixture at 5× into the gpui view in headless Chromium, cut the stream for 3 s, and
+# fail on any console error or if the stream does not resume. The screenshot lands in OUT.
+gpui-check out port="8795": gpui-web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    server=
+    dir=$(mktemp -d -p "${SCRATCH:-${TMPDIR:-/tmp}}")
+    trap '[ -n "$server" ] && kill "$server"; rm -rf "$dir"' EXIT
+    zstd -dc tests/fixtures/slurm-23.11/busy-15m.jsonl.zst > "$dir/replay.jsonl"
+    printf '(server: (listen: "127.0.0.1:{{port}}"))\n' > "$dir/config.ron"
+    cargo build -q
+    XDG_CONFIG_HOME="$dir" target/debug/glurmo --config "$dir/config.ron" \
+        serve --replay "$dir/replay.jsonl" --speed 5 2> "$dir/serve.log" &
+    server=$!
+    until grep -q "serving on" "$dir/serve.log"; do kill -0 "$server"; sleep 0.2; done
+    SCRATCH="$dir" node crates/web/check.mjs http://127.0.0.1:{{port}} "{{out}}" --query gpui/ --pull 3
