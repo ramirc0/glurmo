@@ -11,6 +11,7 @@ pub mod sse;
 pub mod summary;
 pub mod theme;
 pub mod tiles;
+pub mod tip;
 pub mod units;
 pub mod usage;
 

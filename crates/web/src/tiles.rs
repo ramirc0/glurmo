@@ -6,6 +6,7 @@ use glurmo_model::palette::Coloring;
 use glurmo_model::summary::{NodeGroup, node_groups};
 use glurmo_model::theme::Theme;
 use glurmo_model::tiles::{Board, Chip, Gauges, Label, Rect, Style, Tile, Track, note, owner_at};
+use glurmo_model::tip::Tip;
 use glurmo_model::units::{gigabytes, load, step_labels};
 use glurmo_model::{Cluster, Node, Occupancies, Owner, UnixTime};
 use leptos::prelude::*;
@@ -14,7 +15,7 @@ use web_sys::CanvasRenderingContext2d;
 use crate::paint::{Rgb, Surface, painted};
 use crate::replay::{Cell, Effect, Effects};
 use crate::state::{Highlight, State};
-use crate::tip::Tip;
+use crate::tip::Placed;
 
 /// How much of its color a faded core keeps when someone else is highlighted.
 const FADED: f64 = 0.22;
@@ -45,7 +46,7 @@ fn light_from_tiles(state: State, lit: Option<Highlight>) {
 #[component]
 pub fn Tiles(group: Grouping) -> impl IntoView {
     let state = expect_context::<State>();
-    let tip = RwSignal::new(None::<Tip>);
+    let tip = RwSignal::new(None::<Placed>);
     let panel = NodeRef::<leptos::html::Section>::new();
     let overflow = RwSignal::new(None::<f64>);
     let visible = move || {
@@ -76,7 +77,7 @@ pub fn Tiles(group: Grouping) -> impl IntoView {
             })
         });
         let (found, lit) = found.unzip();
-        tip.set(found.map(|tip| tip.at(x, y, width, height)));
+        tip.set(found.map(|tip| Placed::at(tip, x, y, width, height)));
         light_from_tiles(state, lit);
     };
     let draw = move |context: &CanvasRenderingContext2d, width: f64, height: f64| {
@@ -140,7 +141,7 @@ pub fn Tiles(group: Grouping) -> impl IntoView {
             >
                 <Surface draw=draw/>
             </div>
-            {move || tip.get().map(Tip::view)}
+            {move || tip.get().map(Placed::view)}
         </section>
     }
 }
