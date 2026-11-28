@@ -8,7 +8,7 @@ use glurmo_model::{Attempt, JobState, Login, NodeName, NodeState, PartitionName}
 use leptos::prelude::*;
 
 use crate::feed::Unread;
-use crate::paint::{Rgb, clock, display_name, painted};
+use crate::paint::{Rgb, clock, painted};
 use crate::state::{Highlight, Link, State};
 use glurmo_model::palette::Coloring;
 use glurmo_model::theme::Color;
@@ -228,7 +228,9 @@ pub fn Users() -> impl IntoView {
                 let users: Vec<(Login, String, Holding)> = holdings
                     .users
                     .into_iter()
-                    .map(|(login, held)| (login.clone(), display_name(cluster, login), held))
+                    .map(|(login, held)| {
+                        (login.clone(), cluster.display_name(login).to_owned(), held)
+                    })
                     .collect();
                 (users, holdings.hidden, capacity)
             })
@@ -662,7 +664,7 @@ pub fn Ticker() -> impl IntoView {
                                         let color = color_of(state, &tick.login);
                                         let name = state
                                             .cluster
-                                            .with(|cluster| display_name(cluster, &tick.login));
+                                            .with(|cluster| cluster.display_name(&tick.login).to_owned());
                                         let gpus = (tick.gpus > 0)
                                             .then(|| format!(" {} gpu", tick.gpus));
                                         let partition = tick

@@ -1,8 +1,8 @@
 //! Colors from the theme, a canvas that redraws when its panel resizes, and clock times.
 
+use glurmo_model::UnixTime;
 use glurmo_model::palette::Coloring;
 use glurmo_model::theme::{Color, Theme};
-use glurmo_model::{Cluster, Login, UnixTime};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -56,15 +56,6 @@ pub fn painted(theme: &Theme, coloring: &Coloring, color: Option<&Color>) -> Rgb
     color
         .or(coloring.rest())
         .map_or_else(|| Rgb::of(&theme.rest()), Rgb::of)
-}
-
-/// How to show `login`: the full name when the server sends one.
-pub fn display_name(cluster: &Cluster, login: &Login) -> String {
-    cluster
-        .users
-        .get(login)
-        .and_then(|user| user.name.clone())
-        .unwrap_or_else(|| login.0.clone())
 }
 
 /// Device pixels per CSS pixel on screen: the display's ratio times any pinch zoom.

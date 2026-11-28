@@ -10,7 +10,7 @@ use glurmo_model::{Attempt, AttemptKey, Cluster, NodeName};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::paint::{clock, display_name};
+use crate::paint::clock;
 use crate::panels::job_color;
 use crate::state::{Highlight, State};
 
@@ -299,7 +299,7 @@ impl Row {
             group: group.key.clone(),
             members: Members::of(group),
             color: job_color(state, first, at),
-            name: display_name(cluster, &group.key.login),
+            name: cluster.display_name(&group.key.login).to_owned(),
             label: group.label(),
             title: if first.name.is_empty() {
                 "–".to_owned()

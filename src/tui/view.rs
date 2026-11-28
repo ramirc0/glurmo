@@ -103,11 +103,7 @@ impl<'a> Scene<'a> {
 
     /// How to show `login`: the full name when the server sends one.
     pub fn name<'b>(&'b self, login: &'b Login) -> &'b str {
-        self.cluster()
-            .users
-            .get(login)
-            .and_then(|user| user.name.as_deref())
-            .unwrap_or(&login.0)
+        self.cluster().display_name(login)
     }
 
     /// Whether every word of the filter appears in one of `texts`.

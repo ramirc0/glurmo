@@ -1021,6 +1021,28 @@ pub struct Occupancy {
 pub type Occupancies = BTreeMap<NodeName, Occupancy>;
 
 impl Cluster {
+    /// How to show `login`: the full name when the server sends one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::{Cluster, Login, User};
+    ///
+    /// let mut cluster = Cluster::default();
+    /// let otter = Login("otter".into());
+    /// assert_eq!(cluster.display_name(&otter), "otter");
+    /// let user: User =
+    ///     serde_json::from_str(r#"{"login": "otter", "name": "Otto Otter", "color_slot": 3}"#).unwrap();
+    /// cluster.users.insert(otter.clone(), user);
+    /// assert_eq!(cluster.display_name(&otter), "Otto Otter");
+    /// ```
+    pub fn display_name<'a>(&'a self, login: &'a Login) -> &'a str {
+        self.users
+            .get(login)
+            .and_then(|user| user.name.as_deref())
+            .unwrap_or(&login.0)
+    }
+
     /// Applies one delta.
     ///
     /// # Examples

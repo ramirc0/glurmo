@@ -6,7 +6,6 @@ use glurmo_model::units::{gigabytes, load, since, span};
 use glurmo_model::{Attempt, Cluster, JobState, Node, Occupancies, Occupancy, Owner};
 use leptos::prelude::*;
 
-use crate::paint::display_name;
 use crate::tiles::{Spot, owner_at};
 
 /// The most holders a node's tooltip lists.
@@ -105,7 +104,7 @@ fn job(
     });
     let mut rows = vec![
         row("job", attempt.printed_id()),
-        row("user", display_name(cluster, &attempt.login)),
+        row("user", cluster.display_name(&attempt.login).to_owned()),
     ];
     if let Some(partition) = attempt.partitions.first() {
         rows.push(row("partition", partition.0.clone()));
@@ -145,7 +144,7 @@ fn node(cluster: &Cluster, cells: Option<&Occupancy>, node: &Node) -> Vec<(Strin
         let holder = match owner {
             Owner::Attempt(key) => cluster.running.get(key).map_or_else(
                 || "ended".to_owned(),
-                |running| display_name(cluster, &running.attempt.login),
+                |running| cluster.display_name(&running.attempt.login).to_owned(),
             ),
             Owner::Hidden => "hidden".to_owned(),
         };
