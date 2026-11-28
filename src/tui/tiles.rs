@@ -9,11 +9,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
 
+use super::theme_colors::rgb;
 use super::view::{Focus, Scene, scrolled};
+use glurmo_model::Node;
 use glurmo_model::layout::Grouping;
 use glurmo_model::summary::{NodeGroup, node_groups};
 use glurmo_model::units::{load, step_labels, thousands};
-use glurmo_model::{Node, NodeFlag, NodeState};
 
 /// Columns between node entries.
 const GAP: u16 = 3;
@@ -225,7 +226,7 @@ impl Entry {
 /// One node's entry, its columns as wide as `shape` says.
 fn entry(scene: &Scene, node: &Node, shape: &Shape) -> Entry {
     let tones = &scene.tones;
-    let out = out(scene, node);
+    let out = scene.app.theme().state.out(node).map(rgb);
     let empty = out.map_or(tones.free, |color| tones.fade(color, OUT));
     let name_color = out.filter(|_| !node.is_usable()).unwrap_or(tones.subtle);
     let name = Span::styled(
@@ -286,16 +287,6 @@ fn gauges(scene: &Scene, node: &Node, out: Option<Color>) -> Vec<Span<'static>> 
         Span::styled(format!("{load:>5}"), tones.text),
         Span::styled(format!(" {free:>4}"), tones.muted),
     ]
-}
-
-/// The color of a node that is out: down or draining. `None` for a node that takes jobs.
-fn out(scene: &Scene, node: &Node) -> Option<Color> {
-    match node.state {
-        _ if node.flags.contains(&NodeFlag::NotResponding) => Some(scene.tones.down),
-        NodeState::Down | NodeState::Unknown => Some(scene.tones.down),
-        NodeState::Draining | NodeState::Drained => Some(scene.tones.drain),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

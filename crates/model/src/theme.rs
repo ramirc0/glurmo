@@ -4,6 +4,8 @@ use std::fmt::{self, Write};
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Node, NodeFlag, NodeState};
+
 /// A color written as `#rrggbb`.
 ///
 /// # Examples
@@ -203,6 +205,39 @@ pub struct States {
     pub down: Color,
     /// On a node that is draining or drained.
     pub drain: Color,
+}
+
+impl States {
+    /// The color of a node that is out of service: down, unknown, silent or draining. `None` for a node
+    /// that takes jobs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # let json = r#"{
+    /// #     "name": "z1001", "partitions": ["5days"], "state": "mixed", "flags": [], "state_raw": "MIXED",
+    /// #     "reason": null, "cpus": 8, "cpus_alloc": 4, "sockets": 1, "cores": 4, "load": 2.5,
+    /// #     "mem_mb": 64000, "mem_alloc_mb": 16000, "mem_free_mb": 40000, "gpus": 2, "gpus_used": 1,
+    /// #     "gpu_model": "V100", "features": ["avx512"]
+    /// # }"#;
+    /// use glurmo_model::theme::States;
+    /// use glurmo_model::{Node, NodeState};
+    ///
+    /// let states: States =
+    ///     serde_json::from_str(r##"{"free": "#26233a", "down": "#eb6f92", "drain": "#f6c177"}"##).unwrap();
+    /// let mut node: Node = serde_json::from_str(json).unwrap();
+    /// assert_eq!(states.out(&node), None);
+    /// node.state = NodeState::Drained;
+    /// assert_eq!(states.out(&node), Some(&states.drain));
+    /// ```
+    pub fn out(&self, node: &Node) -> Option<&Color> {
+        match node.state {
+            _ if node.flags.contains(&NodeFlag::NotResponding) => Some(&self.down),
+            NodeState::Down | NodeState::Unknown => Some(&self.down),
+            NodeState::Draining | NodeState::Drained => Some(&self.drain),
+            _ => None,
+        }
+    }
 }
 
 /// Font families.

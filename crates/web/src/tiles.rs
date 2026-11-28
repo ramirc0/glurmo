@@ -11,7 +11,7 @@ use glurmo_model::palette::Coloring;
 use glurmo_model::summary::{NodeGroup, node_groups};
 use glurmo_model::theme::Theme;
 use glurmo_model::units::{gigabytes, load, step_labels, thousands};
-use glurmo_model::{Cluster, Node, NodeFlag, NodeState, Occupancies, Owner, UnixTime};
+use glurmo_model::{Cluster, Node, Occupancies, Owner, UnixTime};
 use leptos::prelude::*;
 use web_sys::CanvasRenderingContext2d;
 
@@ -757,7 +757,11 @@ impl Ink<'_> {
     /// The color of a free cell on `node`: dimmed down or drain on a node that is out.
     fn empty(&self, node: &Node) -> Rgb {
         let free = Self::rgb(&self.theme.state.free);
-        out(self.theme, node).map_or(free, |color| color.fade(free, OUT))
+        self.theme
+            .state
+            .out(node)
+            .map(Rgb::of)
+            .map_or(free, |color| color.fade(free, OUT))
     }
 
     /// The color of a cell held by `owner`, or `empty` when no one holds it.
@@ -815,7 +819,8 @@ impl Ink<'_> {
             &self.font(600, 12.0, true),
             Self::rgb(&ui.text),
         );
-        if let (Some(word), Some(color)) = (node.trouble(), out(self.theme, node)) {
+        if let (Some(word), Some(color)) = (node.trouble(), self.theme.state.out(node).map(Rgb::of))
+        {
             self.context.set_text_align("right");
             self.text(
                 &word.to_uppercase(),
@@ -1024,7 +1029,7 @@ impl Ink<'_> {
         let node = tile.node;
         let frame = tile.frame;
         self.fill(frame, 4.0, Self::rgb(&ui.surface));
-        let name_color = out(self.theme, node).unwrap_or_else(|| Self::rgb(&ui.text));
+        let name_color = Rgb::of(self.theme.state.out(node).unwrap_or(&ui.text));
         let size = if brief.one_line { 10.0 } else { 10.5 };
         self.text(
             &node.name.0,
@@ -1076,16 +1081,6 @@ fn memory_stacks(node: &Node) -> u32 {
     match node.gpu_model.as_deref() {
         Some("V100") => 2,
         _ => 3,
-    }
-}
-
-/// The color of a node that is out: down or draining. `None` for a node that takes jobs.
-fn out(theme: &Theme, node: &Node) -> Option<Rgb> {
-    match node.state {
-        _ if node.flags.contains(&NodeFlag::NotResponding) => Some(Rgb::of(&theme.state.down)),
-        NodeState::Down | NodeState::Unknown => Some(Rgb::of(&theme.state.down)),
-        NodeState::Draining | NodeState::Drained => Some(Rgb::of(&theme.state.drain)),
-        _ => None,
     }
 }
 
