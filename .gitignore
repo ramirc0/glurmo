@@ -28,3 +28,6 @@ rustc-ice-*.txt
 
 # trunk output, embedded by rtviz serve
 /crates/web/dist
+
+# trunk output of the gpui view, embedded under /gpui/
+/crates/gpui/dist

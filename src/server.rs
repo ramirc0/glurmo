@@ -427,20 +427,34 @@ async fn health(State(app): State<App>) -> Json<Status> {
 #[allow_missing = true]
 struct Assets;
 
-/// A file of the web view, with `/` as `index.html`.
+/// The experimental gpui view under `/gpui/`, as trunk builds it.
+#[derive(RustEmbed)]
+#[folder = "crates/gpui/dist"]
+#[prefix = "gpui/"]
+#[allow_missing = true]
+struct GpuiAssets;
+
+/// A file of either view, with each directory as its `index.html`.
 async fn asset(uri: Uri) -> Response {
-    let path = match uri.path().trim_start_matches('/') {
-        "" => "index.html",
-        path => path,
-    };
-    let Some(file) = Assets::get(path) else {
-        return not_found("file", path).into_response();
+    let path = file_path(uri.path());
+    let Some(file) = Assets::get(&path).or_else(|| GpuiAssets::get(&path)) else {
+        return not_found("file", &path).into_response();
     };
     let headers = [
-        (header::CONTENT_TYPE, content_type(path)),
+        (header::CONTENT_TYPE, content_type(&path)),
         (header::CACHE_CONTROL, "no-cache"),
     ];
     (headers, file.data).into_response()
+}
+
+/// The embedded file that answers `uri_path`.
+fn file_path(uri_path: &str) -> String {
+    let path = uri_path.trim_start_matches('/');
+    if path.is_empty() || path.ends_with('/') {
+        format!("{path}index.html")
+    } else {
+        path.to_owned()
+    }
 }
 
 /// The content type of a file trunk writes, by its extension.
@@ -467,6 +481,14 @@ mod tests {
     use glurmo_model::Event;
     use tokio_stream::StreamExt;
     use tower::ServiceExt;
+
+    #[test]
+    fn each_directory_is_its_index() {
+        assert_eq!(file_path("/"), "index.html");
+        assert_eq!(file_path("/gpui/"), "gpui/index.html");
+        assert_eq!(file_path("/gpui/glurmo-gpui.js"), "gpui/glurmo-gpui.js");
+        assert_eq!(file_path("/style.css"), "style.css");
+    }
 
     /// A router over a hub with one delta, an empty store and the built-in library.
     fn app(dir: &tempfile::TempDir) -> (Router, Hub) {
