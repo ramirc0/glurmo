@@ -890,6 +890,54 @@ pub struct Cluster {
     pub outage: Option<Outage>,
 }
 
+/// The first event of a server's stream, as a view reads it: the cluster's name and the whole cluster.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::Snapshot;
+///
+/// let snapshot: Snapshot = serde_json::from_str(
+///     r#"{"seq": 9, "site": {"cluster": "zlurm", "version": "23.11.4"}, "at": null, "nodes": [],
+///         "partitions": [], "running": [], "queue": [], "hides_jobs": false, "users": {},
+///         "outage": null}"#,
+/// )
+/// .unwrap();
+/// assert_eq!(snapshot.name, "zlurm");
+/// assert!(snapshot.cluster.nodes.is_empty());
+/// ```
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "SnapshotOnWire")]
+pub struct Snapshot {
+    /// The cluster's name.
+    pub name: String,
+    /// The cluster.
+    pub cluster: Cluster,
+}
+
+/// A snapshot as the server writes it, with the site facts a view does not need.
+#[derive(Deserialize)]
+struct SnapshotOnWire {
+    site: SiteOnWire,
+    #[serde(flatten)]
+    cluster: Cluster,
+}
+
+/// The site facts a view needs.
+#[derive(Deserialize)]
+struct SiteOnWire {
+    cluster: String,
+}
+
+impl From<SnapshotOnWire> for Snapshot {
+    fn from(wire: SnapshotOnWire) -> Self {
+        Self {
+            name: wire.site.cluster,
+            cluster: wire.cluster,
+        }
+    }
+}
+
 /// Writes a map keyed by attempt as a list of its values, because JSON keys must be strings.
 fn values<V: Serialize, S: Serializer>(
     map: &BTreeMap<AttemptKey, V>,

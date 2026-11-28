@@ -8,10 +8,9 @@ use glurmo_model::layout::Layout;
 use glurmo_model::palette::Palette;
 use glurmo_model::theme::Theme;
 use glurmo_model::usage::{Step, Usage, step_for};
-use glurmo_model::{Cluster, Delta, UnixTime};
+use glurmo_model::{Delta, Snapshot, UnixTime};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
@@ -49,20 +48,6 @@ impl fmt::Display for Unread {
     }
 }
 
-/// The first event of a stream: the site and the whole cluster.
-#[derive(Deserialize)]
-struct Snapshot {
-    site: Site,
-    #[serde(flatten)]
-    cluster: Cluster,
-}
-
-/// The part of the server's site facts the page shows.
-#[derive(Deserialize)]
-struct Site {
-    cluster: String,
-}
-
 /// Follows the server's stream into `state`. The browser reconnects a dropped stream on its own and
 /// sends `Last-Event-ID`, so the server resumes with the deltas it missed.
 pub fn follow(state: State) {
@@ -72,7 +57,7 @@ pub fn follow(state: State) {
     };
     listen(&source, "snapshot", move |data| {
         let snapshot: Snapshot = serde_json::from_str(data)?;
-        state.cluster_name.set(snapshot.site.cluster);
+        state.cluster_name.set(snapshot.name);
         update_live(state, |cluster, _| *cluster = snapshot.cluster);
         count("snapshots");
         Ok(())
