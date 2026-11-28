@@ -1,9 +1,10 @@
 //! The job list: running groups, then pending ones, a row each.
 
 use glurmo_model::Cluster;
+use glurmo_model::highlight::{Highlight, Members};
 use glurmo_model::jobs::{Order, Phase, Search, job_groups};
 use glurmo_model::units::{gigabytes, since, thousands};
-use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{Div, IntoElement, SharedString, Stateful, div, prelude::*, px};
 
 use crate::colors::Colors;
 
@@ -50,6 +51,7 @@ const fn column(
 pub struct Row {
     cells: [SharedString; 8],
     running: bool,
+    members: Members,
 }
 
 /// The rows of `cluster`'s jobs, in `order` within each phase.
@@ -78,6 +80,7 @@ pub fn rows(cluster: &Cluster, order: Order) -> Vec<Row> {
                     group.place().into(),
                 ],
                 running: group.key.phase == Phase::Running,
+                members: Members::of(group),
             }
         })
         .collect()
@@ -102,8 +105,18 @@ pub fn cell(column: &Column, content: impl IntoElement) -> impl IntoElement {
 }
 
 impl Row {
-    /// The row as one line, striped by `index`.
-    pub fn render(&self, index: usize, colors: &Colors) -> AnyElement {
+    /// The jobs the row stands for, and their nodes.
+    pub fn members(&self) -> &Members {
+        &self.members
+    }
+
+    /// Whether the row lights up under `highlight`.
+    pub fn lit_by(&self, highlight: Option<&Highlight>) -> bool {
+        self.members.lit_by(highlight)
+    }
+
+    /// The row as one line, striped by `index`, on the hover color while `lit`.
+    pub fn render(&self, index: usize, colors: &Colors, lit: bool) -> Stateful<Div> {
         let text = if self.running {
             colors.text
         } else {
@@ -117,14 +130,13 @@ impl Row {
             .items_center()
             .text_color(text)
             .when(index % 2 == 1, |row| row.bg(colors.surface))
-            .hover(|row| row.bg(colors.overlay))
+            .when(lit, |row| row.bg(colors.overlay))
             .children(
                 COLUMNS
                     .iter()
                     .zip(&self.cells)
                     .map(|(column, text)| cell(column, text.clone())),
             )
-            .into_any_element()
     }
 }
 

@@ -3,22 +3,30 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+#[cfg(test)]
+use glurmo_model::AttemptKey;
+use glurmo_model::highlight::Highlight;
 use glurmo_model::jobs::Order;
 use glurmo_model::layout::Grouping;
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::summary::{self, Tally, node_groups};
 use glurmo_model::theme::Theme;
-use glurmo_model::tiles::Board;
+#[cfg(test)]
+use glurmo_model::tiles::Spot;
+use glurmo_model::tiles::{Board, owner_at};
+use glurmo_model::tip::Tip;
 use glurmo_model::units::{percent, thousands};
-use glurmo_model::{Cluster, Delta, Occupancies, Snapshot};
+use glurmo_model::{Cluster, Delta, Occupancies, Owner, Snapshot};
 use gpui::{
-    Context, FontWeight, IntoElement, Pixels, ScrollHandle, Size, Window, canvas, div, prelude::*,
-    px, rgb, uniform_list,
+    Context, DispatchPhase, FontWeight, IntoElement, MouseMoveEvent, Pixels, Point, ScrollHandle,
+    ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
+    uniform_list,
 };
 
 use crate::colors::Colors;
 use crate::jobs::{self, COLUMNS, Row};
 use crate::tiles::{Ink, Scene};
+use crate::tip::Pointed;
 
 /// The state of the connection to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,8 +62,13 @@ pub struct Dashboard {
     /// The board's height while it overflows its panel.
     overflow: Option<Pixels>,
     tiles: ScrollHandle,
+    /// What stays lit while the rest fades.
+    highlight: Option<Highlight>,
+    /// The tooltip of what the pointer is on in the tiles.
+    tip: Option<Pointed>,
     order: Order,
     rows: Vec<Row>,
+    list: UniformListScrollHandle,
 }
 
 impl Dashboard {
@@ -72,8 +85,11 @@ impl Dashboard {
             scene: None,
             overflow: None,
             tiles: ScrollHandle::new(),
+            highlight: None,
+            tip: None,
             order: Order::default(),
             rows: Vec::new(),
+            list: UniformListScrollHandle::new(),
         }
     }
 
@@ -144,6 +160,8 @@ impl Dashboard {
             occupancy: &self.occupancy,
             coloring,
             text: window.text_system(),
+            highlight: self.highlight.as_ref(),
+            opacity: 1.,
         };
         let scene = Rc::new(ink.scene(&groups, &board));
         let overflow = (scene.height > panel.height).then_some(scene.height);
@@ -157,20 +175,112 @@ impl Dashboard {
         scene
     }
 
+    /// Lights what the pointer at `pointer` is on in the tiles, `board` being where the board's top
+    /// left sits: the job that holds a core or GPU, else the node. Shows its tooltip.
+    fn point(&mut self, pointer: Point<Pixels>, board: Point<Pixels>, cx: &mut Context<Self>) {
+        let panel = self.tiles.bounds();
+        let found = self
+            .scene
+            .as_ref()
+            .filter(|_| panel.contains(&pointer))
+            .and_then(|(size, _)| {
+                let groups = node_groups(&self.cluster, Grouping::Hardware);
+                let board_size = |length: Pixels| f64::from(f32::from(length));
+                let fitted = Board::fit(&groups, board_size(size.width), board_size(size.height));
+                let at = pointer - board;
+                let (node, spot) = fitted.spot_at(board_size(at.x), board_size(at.y))?;
+                let lit = match owner_at(&self.occupancy, node, spot) {
+                    Some(Owner::Attempt(key)) => Highlight::Job(key),
+                    _ => Highlight::Node(node.name.clone()),
+                };
+                Some((lit, Tip::of(&self.cluster, &self.occupancy, node, spot)))
+            });
+        let (lit, tip) = found.unzip();
+        let moved = tip.is_some() || self.tip.is_some();
+        self.tip = tip.map(|tip| Pointed::at(tip, pointer, panel));
+        let from_tiles = matches!(self.highlight, Some(Highlight::Job(_) | Highlight::Node(_)));
+        if lit.is_some() || from_tiles {
+            self.light(lit, cx);
+        }
+        if moved {
+            cx.notify();
+        }
+    }
+
+    /// Lights `lit` in the tiles and the job list, and scrolls the list to the first row it lights
+    /// when the pointer found it in the tiles.
+    fn light(&mut self, lit: Option<Highlight>, cx: &mut Context<Self>) {
+        if self.highlight == lit {
+            return;
+        }
+        self.highlight = lit;
+        self.scene = None;
+        if matches!(self.highlight, Some(Highlight::Job(_) | Highlight::Node(_)))
+            && let Some(index) = self
+                .rows
+                .iter()
+                .position(|row| row.lit_by(self.highlight.as_ref()))
+        {
+            self.list.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    /// Where the middle of the first core a job holds sits in the window, and that job.
+    #[cfg(test)]
+    pub fn a_held_core(&self) -> (Point<Pixels>, AttemptKey) {
+        let (panel, _) = self.scene.as_ref().expect("the tiles were painted");
+        let groups = node_groups(&self.cluster, Grouping::Hardware);
+        let length = |length: Pixels| f64::from(f32::from(length));
+        let board = Board::fit(&groups, length(panel.width), length(panel.height));
+        let origin = self.tiles.bounds().origin;
+        board
+            .tiles
+            .iter()
+            .flat_map(|tile| (0..tile.cores.len()).map(move |core| (tile, core)))
+            .find_map(|(tile, core)| {
+                let Some(Owner::Attempt(key)) =
+                    owner_at(&self.occupancy, tile.node, Spot::Core(core))
+                else {
+                    return None;
+                };
+                let rect = tile.cores[core];
+                #[expect(clippy::cast_possible_truncation, reason = "a few thousand pixels")]
+                let middle = gpui::point(
+                    px((rect.x + rect.w / 2.0) as f32),
+                    px((rect.y + rect.h / 2.0) as f32),
+                );
+                Some((origin + middle, key))
+            })
+            .expect("a job holds a core")
+    }
+
     /// The tiles, on a canvas that fills the panel, or grows past it and scrolls when even the
-    /// smallest tiles overflow it.
+    /// smallest tiles overflow it. Moving the pointer over them lights what it is on.
     fn tiles(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let panel = self.tiles.clone();
         let board = canvas(
-            move |bounds, window, cx| {
-                let visible = Size {
-                    width: bounds.size.width,
-                    height: panel.bounds().size.height,
-                };
-                view.update(cx, |this, cx| this.scene(visible, window, cx))
+            {
+                let view = view.clone();
+                move |bounds, window, cx| {
+                    let visible = Size {
+                        width: bounds.size.width,
+                        height: panel.bounds().size.height,
+                    };
+                    view.update(cx, |this, cx| this.scene(visible, window, cx))
+                }
             },
-            |bounds, scene: Rc<Scene>, window, cx| scene.paint(bounds.origin, window, cx),
+            move |bounds, scene: Rc<Scene>, window, cx| {
+                scene.paint(bounds.origin, window, cx);
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        view.update(cx, |this, cx| {
+                            this.point(event.position, bounds.origin, cx);
+                        });
+                    }
+                });
+            },
         )
         .w_full()
         .h_full()
@@ -210,15 +320,30 @@ impl Dashboard {
         let list = uniform_list(
             "jobs",
             self.rows.len(),
-            cx.processor(|this, range: Range<usize>, _, _| {
+            cx.processor(|this, range: Range<usize>, _, cx| {
                 let Some(colors) = &this.colors else {
                     return Vec::new();
                 };
+                let highlight = this.highlight.as_ref();
                 range
-                    .filter_map(|index| Some(this.rows.get(index)?.render(index, colors)))
+                    .filter_map(|index| {
+                        let row = this.rows.get(index)?;
+                        let keys = row.members().keys.clone();
+                        let hover = cx.listener(move |this, hovered: &bool, _, cx| {
+                            let lit = hovered.then(|| Highlight::Jobs(keys.clone()));
+                            this.light(lit, cx);
+                        });
+                        let lit = row.lit_by(highlight);
+                        Some(
+                            row.render(index, colors, lit)
+                                .on_hover(hover)
+                                .into_any_element(),
+                        )
+                    })
                     .collect()
             }),
         )
+        .track_scroll(&self.list)
         .flex_1();
         div()
             .flex()
@@ -324,15 +449,67 @@ impl Render for Dashboard {
                     .child(self.tiles(cx))
                     .child(self.jobs(&colors, cx)),
             )
+            .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{TestAppContext, size};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
 
     use super::*;
     use crate::fixtures;
+
+    /// The busy fixture in a 1600 by 1000 window.
+    fn busy_window(cx: &mut TestAppContext) -> (gpui::Entity<Dashboard>, &mut VisualTestContext) {
+        let (view, cx) = cx.add_window_view(|_, _| fixtures::dashboard());
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    #[gpui::test]
+    fn hovering_a_core_lights_its_job_and_rows_and_tells_of_it(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        let (at, key) = view.read_with(cx, |this, _| this.a_held_core());
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.highlight, Some(Highlight::Job(key)));
+            let tip = &this.tip.as_ref().expect("a tooltip").tip;
+            assert!(tip.head.contains(" · core "), "{}", tip.head);
+            assert_eq!(tip.rows[0].1, key.job.0.to_string());
+            assert!(
+                this.rows
+                    .iter()
+                    .any(|row| row.lit_by(this.highlight.as_ref()))
+            );
+        });
+        cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert_eq!(
+                this.highlight, None,
+                "leaving the tiles clears what they lit"
+            );
+            assert!(this.tip.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn hovering_a_job_row_lights_its_jobs(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        let first_row = view.read_with(cx, |this, _| {
+            this.tiles.bounds().top_right() + point(px(40.), px(28. + 12.))
+        });
+        cx.simulate_mouse_move(first_row, None, Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            let keys = this.rows[0].members().keys.clone();
+            assert_eq!(this.highlight, Some(Highlight::Jobs(keys)));
+            assert!(this.tip.is_none());
+        });
+    }
 
     #[gpui::test]
     fn a_board_too_tall_for_its_panel_scrolls_and_one_that_fits_does_not(cx: &mut TestAppContext) {

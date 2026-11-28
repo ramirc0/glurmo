@@ -9,6 +9,7 @@ mod feed;
 mod fixtures;
 mod jobs;
 mod tiles;
+mod tip;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -83,12 +84,13 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use gpui::HeadlessAppContext;
+    use gpui::{HeadlessAppContext, Modifiers, MouseMoveEvent, PlatformInput};
 
     use super::*;
 
-    /// Renders the window offscreen and saves it as `target/shot.png`. Run it on a software Vulkan
-    /// driver, so it claims no GPU: `just gpui-shot`.
+    /// Renders the window offscreen and saves it as `target/shot.png`, then with the pointer on a
+    /// held core as `target/shot-hover.png`. Run it on a software Vulkan driver, so it claims no GPU:
+    /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
     fn the_window_renders_offscreen() {
@@ -109,6 +111,26 @@ mod tests {
         cx.run_until_parked();
         let shot = cx.capture_screenshot(window.into()).unwrap();
         shot.save(concat!(env!("CARGO_MANIFEST_DIR"), "/target/shot.png"))
+            .unwrap();
+        let (core, _) = cx
+            .update(|cx| window.read(cx).map(Dashboard::a_held_core))
+            .unwrap();
+        let hover = MouseMoveEvent {
+            position: core,
+            pressed_button: None,
+            modifiers: Modifiers::none(),
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(hover), cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.capture_screenshot(window.into())
+            .unwrap()
+            .save(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/target/shot-hover.png"
+            ))
             .unwrap();
         let background = *shot.get_pixel(10, 10);
         assert!(

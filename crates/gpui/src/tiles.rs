@@ -1,5 +1,6 @@
 //! Every node's cores and GPUs, colored by who holds them, where `glurmo_model::tiles` places them.
 
+use glurmo_model::highlight::Highlight;
 use glurmo_model::palette::Coloring;
 use glurmo_model::summary::NodeGroup;
 use glurmo_model::theme::Theme;
@@ -40,6 +41,7 @@ impl Scene {
 }
 
 /// What painting the board needs at hand.
+#[derive(Clone, Copy)]
 pub struct Ink<'a> {
     /// The theme.
     pub theme: &'a Theme,
@@ -51,6 +53,10 @@ pub struct Ink<'a> {
     pub coloring: &'a Coloring,
     /// Shapes text.
     pub text: &'a WindowTextSystem,
+    /// What stays lit while the rest fades.
+    pub highlight: Option<&'a Highlight>,
+    /// How opaque everything painted is.
+    pub opacity: f32,
 }
 
 /// A weight and size of the theme's sans or mono face.
@@ -75,9 +81,21 @@ impl Ink<'_> {
             self.label(&mut scene, &groups[label.group], label);
         }
         for tile in &board.tiles {
+            let faded = self
+                .highlight
+                .is_some_and(|highlight| highlight.fades(tile.node));
+            let ink = Ink {
+                #[expect(clippy::cast_possible_truncation, reason = "a fraction")]
+                opacity: if faded {
+                    Highlight::FADED_TILE as f32
+                } else {
+                    1.
+                },
+                ..*self
+            };
             match board.style {
-                Style::Full => self.tile(&mut scene, tile),
-                Style::Brief { one_line } => self.brief(&mut scene, tile, one_line),
+                Style::Full => ink.tile(&mut scene, tile),
+                Style::Brief { one_line } => ink.brief(&mut scene, tile, one_line),
             }
         }
         scene
@@ -93,7 +111,7 @@ impl Ink<'_> {
                 weight: FontWeight(face.weight),
                 ..font(family.clone())
             },
-            color: color.into(),
+            color: self.seen(color).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -107,7 +125,16 @@ impl Ink<'_> {
         scene.texts.push((at, line));
     }
 
-    fn fill(scene: &mut Scene, rect: Rect, radius: f32, color: Rgba) {
+    /// `color` at the ink's opacity.
+    fn seen(&self, color: Rgba) -> Rgba {
+        Rgba {
+            a: color.a * self.opacity,
+            ..color
+        }
+    }
+
+    fn fill(&self, scene: &mut Scene, rect: Rect, radius: f32, color: Rgba) {
+        let color = self.seen(color);
         scene.quads.push(quad(
             bounds(rect),
             px(radius),
@@ -118,13 +145,13 @@ impl Ink<'_> {
         ));
     }
 
-    fn framed(scene: &mut Scene, rect: Rect, radius: f32, color: Rgba, border: Rgba) {
+    fn framed(&self, scene: &mut Scene, rect: Rect, radius: f32, color: Rgba, border: Rgba) {
         scene.quads.push(quad(
             bounds(rect),
             px(radius),
-            color,
+            self.seen(color),
             px(1.),
-            border,
+            self.seen(border),
             BorderStyle::Solid,
         ));
     }
@@ -152,11 +179,14 @@ impl Ink<'_> {
         rgba(&self.theme.free(node))
     }
 
-    /// The color of a cell held by `owner`, or `empty` when no one holds it.
+    /// The color of a cell held by `owner`, or `empty` when no one holds it. Cells the highlight
+    /// leaves out fade toward free.
     fn cell(&self, owner: Option<Owner>, empty: Rgba) -> Rgba {
-        match owner {
-            None => empty,
-            Some(Owner::Attempt(key)) => self.cluster.running.get(&key).map_or_else(
+        let Some(owner) = owner else {
+            return empty;
+        };
+        let color = match owner {
+            Owner::Attempt(key) => self.cluster.running.get(&key).map_or_else(
                 || rgba(&self.theme.ui.muted),
                 |running| {
                     self.coloring
@@ -165,7 +195,17 @@ impl Ink<'_> {
                         .map_or_else(|| rgba(&self.theme.rest()), rgba)
                 },
             ),
-            Some(Owner::Hidden) => rgba(&self.theme.ui.muted),
+            Owner::Hidden => rgba(&self.theme.ui.muted),
+        };
+        if self
+            .highlight
+            .is_none_or(|highlight| highlight.lights(self.cluster, owner))
+        {
+            color
+        } else {
+            #[expect(clippy::cast_possible_truncation, reason = "a fraction")]
+            let keep = Highlight::FADED as f32;
+            fade(color, rgba(&self.theme.state.free), keep)
         }
     }
 
@@ -184,7 +224,7 @@ impl Ink<'_> {
     fn tile(&self, scene: &mut Scene, tile: &Tile) {
         let ui = &self.theme.ui;
         let node = tile.node;
-        Self::framed(scene, tile.frame, 6., rgba(&ui.surface), rgba(&ui.overlay));
+        self.framed(scene, tile.frame, 6., rgba(&ui.surface), rgba(&ui.overlay));
         let (name_x, head) = tile.name;
         let name = self.line(&node.name.0, &face(600., 12., true), rgba(&ui.text));
         Self::put(scene, name, name_x, head);
@@ -200,7 +240,7 @@ impl Ink<'_> {
             .first()
             .map_or(1., |rect| if rect.w > 6.0 { 2. } else { 1. });
         for (rect, owner) in tile.cores.iter().zip(cores) {
-            Self::fill(scene, *rect, radius, self.cell(*owner, empty));
+            self.fill(scene, *rect, radius, self.cell(*owner, empty));
         }
         for (rect, owner) in tile.gpus.iter().zip(gpus) {
             self.gpu(scene, *rect, self.cell(*owner, empty), node);
@@ -215,12 +255,12 @@ impl Ink<'_> {
     fn gpu(&self, scene: &mut Scene, rect: Rect, color: Rgba, node: &Node) {
         let surface = rgba(&self.theme.ui.surface);
         let package = fade(rgba(&self.theme.ui.base), surface, 0.5);
-        Self::framed(scene, rect, 3., package, color);
+        self.framed(scene, rect, 3., package, color);
         let chip = Chip::in_package(rect, node);
         for stack in chip.stacks {
-            Self::fill(scene, stack, 0.5, fade(color, surface, 0.65));
+            self.fill(scene, stack, 0.5, fade(color, surface, 0.65));
         }
-        Self::fill(scene, chip.die, 1., color);
+        self.fill(scene, chip.die, 1., color);
     }
 
     /// Load against CPUs, and memory allocated with what the OS has in use as a tick. The tracks start
@@ -260,12 +300,12 @@ impl Ink<'_> {
     /// A gauge track with an optional band from its start and an optional tick, both as fractions.
     fn track(&self, scene: &mut Scene, track: Track, band: Option<f64>, tick: Option<f64>) {
         let ui = &self.theme.ui;
-        Self::fill(scene, track.rail, 1.5, rgba(&ui.overlay));
+        self.fill(scene, track.rail, 1.5, rgba(&ui.overlay));
         if let Some(band) = band {
-            Self::fill(scene, track.band(band), 1.5, rgba(&ui.muted));
+            self.fill(scene, track.band(band), 1.5, rgba(&ui.muted));
         }
         if let Some(tick) = tick {
-            Self::fill(scene, track.tick(tick), 1., rgba(&ui.text));
+            self.fill(scene, track.tick(tick), 1., rgba(&ui.text));
         }
     }
 
@@ -273,7 +313,7 @@ impl Ink<'_> {
     fn brief(&self, scene: &mut Scene, tile: &Tile, one_line: bool) {
         let ui = &self.theme.ui;
         let node = tile.node;
-        Self::fill(scene, tile.frame, 4., rgba(&ui.surface));
+        self.fill(scene, tile.frame, 4., rgba(&ui.surface));
         let name_color = rgba(self.theme.state.out(node).unwrap_or(&ui.text));
         let size = if one_line { 10. } else { 10.5 };
         let name = self.line(&node.name.0, &face(600., size, true), name_color);
@@ -283,16 +323,16 @@ impl Ink<'_> {
         let Some(bar) = tile.bar else {
             return;
         };
-        Self::fill(scene, bar, 2., empty);
+        self.fill(scene, bar, 2., empty);
         let held = cores
             .iter()
             .flatten()
             .map(|owner| self.cell(Some(*owner), empty));
         for (run, color) in tile.runs(held) {
-            Self::fill(scene, run, 0., color);
+            self.fill(scene, run, 0., color);
         }
         for (rect, owner) in tile.gpus.iter().zip(gpus) {
-            Self::fill(scene, *rect, 1.5, self.cell(*owner, empty));
+            self.fill(scene, *rect, 1.5, self.cell(*owner, empty));
         }
     }
 }
