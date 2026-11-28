@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use tokio::sync::{mpsc, watch};
 
-use super::sse::SseReader;
 use crate::config::Config;
 use crate::hub::{Hub, Message};
 use crate::sampler::Sampler;
@@ -15,6 +14,7 @@ use crate::slurm::Slurm;
 use crate::slurm::Source;
 use crate::store::{By, History, Settings, Store, UsageQuery};
 use glurmo_model::UnixTime;
+use glurmo_model::sse::SseReader;
 use glurmo_model::usage::{Usage, step_for};
 
 /// How long to wait before reconnecting to a server, as the server's `retry` field also says, or

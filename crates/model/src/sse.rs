@@ -1,6 +1,15 @@
 //! A reader for server-sent events, fed the response body chunk by chunk.
 
 /// One event off the stream.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::sse::SseReader;
+///
+/// let event = &SseReader::default().read(b"event: delta\ndata: {}\n\n")[0];
+/// assert_eq!((event.kind.as_str(), event.data.as_str(), &event.id), ("delta", "{}", &None));
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SseEvent {
     /// The event's type, `message` unless the server named one.
@@ -12,6 +21,16 @@ pub struct SseEvent {
 }
 
 /// Splits a byte stream into events. A chunk can end anywhere, even inside a UTF-8 character.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::sse::SseReader;
+///
+/// let mut reader = SseReader::default();
+/// assert!(reader.read(b"id: 7-1\ndata: x").is_empty());
+/// assert_eq!(reader.read(b"\n\n")[0].id.as_deref(), Some("7-1"));
+/// ```
 #[derive(Default)]
 pub struct SseReader {
     pending: Vec<u8>,
@@ -21,6 +40,15 @@ pub struct SseReader {
 
 impl SseReader {
     /// Reads one chunk and returns the events it completed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::sse::SseReader;
+    ///
+    /// let events = SseReader::default().read(b"data: a\n\n: keepalive\n\ndata: b\n\n");
+    /// assert_eq!(events.len(), 2);
+    /// ```
     pub fn read(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
         self.pending.extend_from_slice(chunk);
         let mut events = Vec::new();

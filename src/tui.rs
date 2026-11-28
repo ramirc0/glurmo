@@ -11,7 +11,6 @@ mod mine;
 mod nodes;
 mod partitions;
 mod queue;
-mod sse;
 mod theme_colors;
 mod ticker;
 mod tiles;
