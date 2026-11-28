@@ -46,6 +46,7 @@ tower = { version = "0.5.3", features = ["util"] }
 
 [workspace]
 members = ["crates/*"]
+exclude = ["crates/gpui"]
 
 [workspace.package]
 version = "0.8.1"

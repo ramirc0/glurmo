@@ -93,3 +93,19 @@ install: static
 # Build a dynamic glibc binary at target/release/glurmo. It runs only where glibc is at least as new as here.
 release: web
     cargo build --release
+
+# Build the experimental gpui view into crates/gpui/dist, which glurmo serves under /gpui/.
+gpui-web:
+    cd crates/gpui && trunk build --release --public-url /gpui/
+
+# Render the gpui view offscreen into crates/gpui/target/shot.png, on the lavapipe software Vulkan
+# driver so that no GPU is claimed.
+gpui-shot:
+    cd crates/gpui && VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test --no-default-features -- --ignored
+
+# Lint the gpui view natively and for the browser, then run its tests.
+gpui-lint:
+    cd crates/gpui && cargo fmt --check
+    cd crates/gpui && cargo clippy --no-default-features --all-targets -- -D warnings
+    cd crates/gpui && cargo clippy --target wasm32-unknown-unknown -- -D warnings
+    cd crates/gpui && cargo test --no-default-features
