@@ -63,3 +63,10 @@ mod_module_files = "warn"
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
 print_stderr = "warn"
+
+# The browser build: small over fast, because the wasm crosses the network on every visit.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
