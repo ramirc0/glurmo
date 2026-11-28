@@ -1,8 +1,19 @@
 //! glurmo's experimental gpui view: one crate for a native window and a page in the browser.
+//!
+//! Natively it follows the server named by its one argument, by default `http://127.0.0.1:8765`. In the
+//! browser it follows the server that served the page.
+
+mod colors;
+mod dashboard;
+mod feed;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
-use gpui::{App, Application, Context, Window, WindowOptions, div, prelude::*, rgb};
+use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use http_client::HttpClient;
+
+use crate::dashboard::Dashboard;
 
 /// The faces the themes name, as OpenType: gpui reads no WOFF2, and the browser offers it no system fonts.
 const FONTS: [&[u8]; 6] = [
@@ -14,52 +25,71 @@ const FONTS: [&[u8]; 6] = [
     include_bytes!("../fonts/commit-mono-700.otf"),
 ];
 
-/// A first window, to prove the toolchain.
-struct Hello;
-
-impl Render for Hello {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0x1a_1b_26))
-            .text_color(rgb(0xc0_ca_f5))
-            .font_family("Hanken Grotesk")
-            .text_3xl()
-            .child("glurmo")
-    }
-}
-
-/// Loads the fonts and opens the window.
-fn run(app: Application) {
-    app.run(|cx: &mut App| {
-        let fonts = FONTS.iter().map(|face| Cow::Borrowed(*face)).collect();
-        cx.text_system()
-            .add_fonts(fonts)
-            .expect("the embedded fonts load");
-        cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Hello))
-            .expect("a window opens");
+/// Loads the fonts, opens the window and starts following `server`.
+fn run(app: Application, http: Arc<dyn HttpClient>, server: String) {
+    app.with_http_client(http).run(move |cx: &mut App| {
+        add_fonts(cx);
+        let bounds = Bounds::centered(None, size(px(1600.), px(1000.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..WindowOptions::default()
+        };
+        cx.open_window(options, |_, cx| {
+            cx.new(|cx| {
+                let http = cx.http_client();
+                cx.spawn({
+                    let (http, server) = (http.clone(), server.clone());
+                    async move |view, cx| feed::load_theme(http, server, view, cx).await
+                })
+                .detach();
+                cx.spawn(async move |view, cx| feed::follow(http, server, view, cx).await)
+                    .detach();
+                Dashboard::new()
+            })
+        })
+        .expect("a window opens");
         cx.activate(true);
     });
 }
 
+/// Adds the embedded faces to gpui's text system.
+fn add_fonts(cx: &mut App) {
+    let fonts = FONTS.iter().map(|face| Cow::Borrowed(*face)).collect();
+    cx.text_system()
+        .add_fonts(fonts)
+        .expect("the embedded fonts load");
+}
+
+#[cfg(target_family = "wasm")]
 fn main() {
-    #[cfg(target_family = "wasm")]
-    {
-        gpui_platform::web_init();
-        run(gpui_platform::single_threaded_web());
-    }
-    #[cfg(not(target_family = "wasm"))]
-    run(gpui_platform::application());
+    gpui_platform::web_init();
+    let app = gpui_platform::single_threaded_web();
+    let http = Arc::new(gpui_web::FetchHttpClient::new(
+        app.foreground_executor().to_send(),
+    ));
+    let origin = web_sys::window()
+        .and_then(|window| window.location().origin().ok())
+        .unwrap_or_default();
+    run(app, http, origin);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn main() {
+    let server = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
+    let http =
+        reqwest_client::ReqwestClient::user_agent("glurmo-gpui").expect("an HTTP client builds");
+    run(
+        gpui_platform::application(),
+        Arc::new(http),
+        server.trim_end_matches('/').to_owned(),
+    );
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use gpui::{HeadlessAppContext, px, size};
+    use gpui::HeadlessAppContext;
 
     use super::*;
 
@@ -76,12 +106,11 @@ mod tests {
             Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
-        cx.update(|cx| {
-            let fonts = FONTS.iter().map(|face| Cow::Borrowed(*face)).collect();
-            cx.text_system().add_fonts(fonts).unwrap();
-        });
+        cx.update(add_fonts);
         let window = cx
-            .open_window(size(px(800.), px(500.)), |_, cx| cx.new(|_| Hello))
+            .open_window(size(px(800.), px(500.)), |_, cx| {
+                cx.new(|_| Dashboard::new())
+            })
             .unwrap();
         cx.run_until_parked();
         let shot = cx.capture_screenshot(window.into()).unwrap();

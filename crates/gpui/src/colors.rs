@@ -1,0 +1,49 @@
+//! A theme's colors as gpui draws them, parsed once rather than on every frame.
+
+use glurmo_model::theme::{Color, Theme};
+use gpui::Rgba;
+
+/// The colors and fonts a theme gives the view.
+#[derive(Clone, Debug)]
+pub struct Colors {
+    /// The page.
+    pub base: Rgba,
+    /// Panels.
+    pub surface: Rgba,
+    /// Faint text.
+    pub muted: Rgba,
+    /// Text.
+    pub text: Rgba,
+    /// Trouble, and cores on nodes that are down.
+    pub down: Rgba,
+    /// The font for labels.
+    pub sans: String,
+    /// The font for numbers and tables.
+    pub mono: String,
+}
+
+impl Colors {
+    /// Parses `theme`.
+    pub fn of(theme: &Theme) -> Self {
+        Self {
+            base: rgba(&theme.ui.base),
+            surface: rgba(&theme.ui.surface),
+            muted: rgba(&theme.ui.muted),
+            text: rgba(&theme.ui.text),
+            down: rgba(&theme.state.down),
+            sans: theme.fonts.sans.clone(),
+            mono: theme.fonts.mono.clone(),
+        }
+    }
+}
+
+/// `color` for gpui.
+pub fn rgba(color: &Color) -> Rgba {
+    let (r, g, b) = color.rgb();
+    Rgba {
+        r: f32::from(r) / 255.,
+        g: f32::from(g) / 255.,
+        b: f32::from(b) / 255.,
+        a: 1.,
+    }
+}
