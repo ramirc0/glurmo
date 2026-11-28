@@ -7,10 +7,7 @@
 //        zoom does, [--eval EXPRESSION], which prints the expression's value, awaited if it is a promise,
 //        after the page settles. The expression can press a real key, which the browser acts on as it
 //        does not on a synthetic event: press(JSON.stringify({ key: "Escape", code: "Escape",
-//        windowsVirtualKeyCode: 27 })). mouse(JSON) sends a real pointer event the same way, with the
-//        parameters of CDP's Input.dispatchMouseEvent. [--metrics SECONDS] prints the first paint, then
-//        and the first snapshot applied, then the main thread's task and script time and the heap's growth
-//        over SECONDS after the page settles.
+//        windowsVirtualKeyCode: 27 })).
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -34,7 +31,6 @@ const pull = option("pull", null);
 const expression = option("eval", null);
 const pinch = option("pinch", null);
 const zoom = Number(option("zoom", "1"));
-const metrics = option("metrics", null);
 const chrome = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const sleep = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000));
 
@@ -58,7 +54,6 @@ const profile = mkdtempSync(join(process.env.SCRATCH ?? tmpdir(), "chrome-"));
 const browser = spawn(chrome, [
   "--headless=new",
   "--disable-gpu",
-  "--enable-unsafe-swiftshader",
   "--no-sandbox",
   "--hide-scrollbars",
   "--remote-debugging-port=0",
@@ -119,14 +114,10 @@ listeners.push(({ method, params }) => {
   } else if (method === "Runtime.bindingCalled" && params.name === "press") {
     const key = JSON.parse(params.payload);
     for (const type of ["keyDown", "keyUp"]) page("Input.dispatchKeyEvent", { type, ...key });
-  } else if (method === "Runtime.bindingCalled" && params.name === "mouse") {
-    page("Input.dispatchMouseEvent", JSON.parse(params.payload));
   }
 });
 await page("Runtime.enable");
 await page("Runtime.addBinding", { name: "press" });
-await page("Runtime.addBinding", { name: "mouse" });
-await page("Performance.enable");
 await page("Log.enable");
 await page("Page.enable");
 // Browser zoom keeps the screen's pixels and scales CSS pixels, so the page lays out a wider viewport.
@@ -136,17 +127,8 @@ await page("Emulation.setDeviceMetricsOverride", {
   deviceScaleFactor: zoom,
   mobile: false,
 });
-const navigated = performance.now();
 await page("Page.navigate", { url });
-let firstSnapshot = null;
-if (metrics) {
-  while (firstSnapshot === null && performance.now() - navigated < settle * 1000) {
-    const { result } = await page("Runtime.evaluate", { expression: "window.glurmo?.snapshots ?? 0", returnByValue: true });
-    if (result.value >= 1) firstSnapshot = Math.round(performance.now() - navigated);
-    else await sleep(0.02);
-  }
-}
-await sleep(Math.max(0, settle - (performance.now() - navigated) / 1000));
+await sleep(settle);
 
 const stats = async () => {
   const { result } = await page("Runtime.evaluate", { expression: "JSON.stringify(window.glurmo ?? null)", returnByValue: true });
@@ -173,23 +155,6 @@ if (pull) {
   }
 }
 
-if (metrics) {
-  const read = async () => Object.fromEntries((await page("Performance.getMetrics")).metrics.map(({ name, value }) => [name, value]));
-  const { result } = await page("Runtime.evaluate", {
-    expression: "performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null",
-    returnByValue: true,
-  });
-  const before = await read();
-  await sleep(Number(metrics));
-  const after = await read();
-  const ms = (name) => Math.round((after[name] - before[name]) * 1000);
-  const mb = (value) => (value / 1e6).toFixed(1);
-  lines.push(`first contentful paint: ${result.value === null ? "none" : `${Math.round(result.value)} ms`}`);
-  lines.push(`first snapshot applied: ${firstSnapshot ?? "never"} ms after navigation`);
-  lines.push(`over ${metrics} s: tasks ${ms("TaskDuration")} ms, script ${ms("ScriptDuration")} ms, layout ${ms("LayoutDuration")} ms`);
-  lines.push(`heap: ${mb(before.JSHeapUsedSize)} MB, then ${mb(after.JSHeapUsedSize)} MB`);
-}
-
 if (pinch) {
   await page("Emulation.setPageScaleFactor", { pageScaleFactor: Number(pinch) });
   await sleep(1);
@@ -201,7 +166,7 @@ if (expression) {
     lines.push(`${expression} threw: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
     failed = true;
   } else {
-    lines.push(`${expression.includes("\n") ? "eval" : expression} = ${result.value}`);
+    lines.push(`${expression} = ${result.value}`);
   }
 }
 

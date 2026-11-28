@@ -1,5 +1,4 @@
-//! Where the view gets the cluster from: a glurmo server's stream, read through gpui's HTTP client,
-//! which is fetch in the browser and reqwest natively.
+//! Where the view gets the cluster from: a glurmo server's stream, read through gpui's HTTP client.
 
 use std::pin::pin;
 use std::sync::Arc;

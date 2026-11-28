@@ -34,14 +34,6 @@ pub enum News {
     Delta(Delta),
 }
 
-/// How many snapshots, deltas and reconnects the view has seen, which the headless check reads.
-#[derive(Clone, Copy, Debug, Default)]
-struct Counts {
-    snapshots: u64,
-    deltas: u64,
-    reconnects: u64,
-}
-
 /// The whole window.
 pub struct Dashboard {
     name: String,
@@ -53,8 +45,6 @@ pub struct Dashboard {
     board: Board,
     order: Order,
     rows: Vec<Row>,
-    counts: Counts,
-    ever_live: bool,
 }
 
 impl Dashboard {
@@ -70,8 +60,6 @@ impl Dashboard {
             board: Board::default(),
             order: Order::default(),
             rows: Vec::new(),
-            counts: Counts::default(),
-            ever_live: false,
         }
     }
 
@@ -84,12 +72,7 @@ impl Dashboard {
 
     /// Marks the stream as followed.
     pub fn connected(&mut self) {
-        if self.ever_live {
-            self.counts.reconnects += 1;
-        }
-        self.ever_live = true;
         self.link = Link::Live;
-        publish(self.counts);
     }
 
     /// Marks the stream as broken, for `why`.
@@ -104,17 +87,14 @@ impl Dashboard {
                 News::Snapshot(snapshot) => {
                     self.name = snapshot.name;
                     self.cluster = snapshot.cluster;
-                    self.counts.snapshots += 1;
                 }
                 News::Delta(delta) => {
                     self.cluster.apply(&delta);
-                    self.counts.deltas += 1;
                 }
             }
         }
         self.occupancy = self.cluster.occupancy();
         self.refresh();
-        publish(self.counts);
     }
 
     /// Works out what the tiles and rows show, once per change rather than once per frame.
@@ -247,29 +227,6 @@ impl Dashboard {
             }))
     }
 }
-
-/// Writes `counts` to `window.glurmo`, where `crates/web/check.mjs` reads them.
-#[cfg(target_family = "wasm")]
-fn publish(counts: Counts) {
-    use wasm_bindgen::JsValue;
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let object = js_sys::Object::new();
-    for (name, value) in [
-        ("snapshots", counts.snapshots),
-        ("deltas", counts.deltas),
-        ("reconnects", counts.reconnects),
-    ] {
-        #[allow(clippy::cast_precision_loss)]
-        let value = JsValue::from_f64(value as f64);
-        let _ = js_sys::Reflect::set(&object, &JsValue::from_str(name), &value);
-    }
-    let _ = js_sys::Reflect::set(&window, &JsValue::from_str("glurmo"), &object);
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn publish(_counts: Counts) {}
 
 impl Render for Dashboard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

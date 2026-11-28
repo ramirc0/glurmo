@@ -7,7 +7,7 @@ All notable changes to glurmo are listed here. The format follows [Keep a Change
 ### Added
 
 - The guide walks through hosting the web view outside the cluster, with the chisel tunnel unit and the stack in `deploy/coolify`.
-- An experimental view in gpui, in `crates/gpui`, shows the header, every node's cores and the job list. One crate builds a native window and a page that `glurmo serve` answers under `/gpui/` once `just gpui-web` has built it.
+- An experimental desktop view, drawn with gpui in `crates/gpui`, shows the header, every node's cores and the job list in a native window. `just gpui URL` runs it against a glurmo server.
 
 ### Changed
 

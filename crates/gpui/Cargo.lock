@@ -1948,17 +1948,13 @@ dependencies = [
  "glurmo-model",
  "gpui",
  "gpui_platform",
- "gpui_web",
  "gpui_wgpu",
  "http_client",
  "image",
- "js-sys",
  "log",
  "reqwest_client",
  "serde",
  "serde_json",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

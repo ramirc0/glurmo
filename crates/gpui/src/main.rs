@@ -1,7 +1,5 @@
-//! glurmo's experimental gpui view: one crate for a native window and a page in the browser.
-//!
-//! Natively it follows the server named by its one argument, by default `http://127.0.0.1:8765`. In the
-//! browser it follows the server that served the page.
+//! glurmo's desktop view: a native window, drawn with gpui, that follows the server named by its one
+//! argument, by default `http://127.0.0.1:8765`.
 
 mod colors;
 mod dashboard;
@@ -14,12 +12,13 @@ mod tiles;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use http_client::HttpClient;
 
 use crate::dashboard::Dashboard;
 
-/// The faces the themes name, as OpenType: gpui reads no WOFF2, and the browser offers it no system fonts.
+/// The faces the themes name, as OpenType, which gpui reads where it reads no WOFF2. Embedded, so text
+/// looks the same whatever fonts the system has.
 const FONTS: [&[u8]; 6] = [
     include_bytes!("../fonts/hanken-grotesk-400.otf"),
     include_bytes!("../fonts/hanken-grotesk-500.otf"),
@@ -30,30 +29,32 @@ const FONTS: [&[u8]; 6] = [
 ];
 
 /// Loads the fonts, opens the window and starts following `server`.
-fn run(app: Application, http: Arc<dyn HttpClient>, server: String) {
-    app.with_http_client(http).run(move |cx: &mut App| {
-        add_fonts(cx);
-        let bounds = Bounds::centered(None, size(px(1600.), px(1000.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..WindowOptions::default()
-        };
-        cx.open_window(options, |_, cx| {
-            cx.new(|cx| {
-                let http = cx.http_client();
-                cx.spawn({
-                    let (http, server) = (http.clone(), server.clone());
-                    async move |view, cx| feed::load_theme(http, server, view, cx).await
-                })
-                .detach();
-                cx.spawn(async move |view, cx| feed::follow(http, server, view, cx).await)
+fn run(http: Arc<dyn HttpClient>, server: String) {
+    gpui_platform::application()
+        .with_http_client(http)
+        .run(move |cx: &mut App| {
+            add_fonts(cx);
+            let bounds = Bounds::centered(None, size(px(1600.), px(1000.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            };
+            cx.open_window(options, |_, cx| {
+                cx.new(|cx| {
+                    let http = cx.http_client();
+                    cx.spawn({
+                        let (http, server) = (http.clone(), server.clone());
+                        async move |view, cx| feed::load_theme(http, server, view, cx).await
+                    })
                     .detach();
-                Dashboard::new()
+                    cx.spawn(async move |view, cx| feed::follow(http, server, view, cx).await)
+                        .detach();
+                    Dashboard::new()
+                })
             })
-        })
-        .expect("a window opens");
-        cx.activate(true);
-    });
+            .expect("a window opens");
+            cx.activate(true);
+        });
 }
 
 /// Adds the embedded faces to gpui's text system.
@@ -64,31 +65,13 @@ fn add_fonts(cx: &mut App) {
         .expect("the embedded fonts load");
 }
 
-#[cfg(target_family = "wasm")]
-fn main() {
-    gpui_platform::web_init();
-    let app = gpui_platform::single_threaded_web();
-    let http = Arc::new(gpui_web::FetchHttpClient::new(
-        app.foreground_executor().to_send(),
-    ));
-    let origin = web_sys::window()
-        .and_then(|window| window.location().origin().ok())
-        .unwrap_or_default();
-    run(app, http, origin);
-}
-
-#[cfg(not(target_family = "wasm"))]
 fn main() {
     let server = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
     let http =
         reqwest_client::ReqwestClient::user_agent("glurmo-gpui").expect("an HTTP client builds");
-    run(
-        gpui_platform::application(),
-        Arc::new(http),
-        server.trim_end_matches('/').to_owned(),
-    );
+    run(Arc::new(http), server.trim_end_matches('/').to_owned());
 }
 
 #[cfg(test)]
