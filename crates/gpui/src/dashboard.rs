@@ -1,18 +1,24 @@
 //! The root view: the cluster as the server's stream last described it.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use glurmo_model::jobs::Order;
+use glurmo_model::layout::Grouping;
 use glurmo_model::palette::{Coloring, Palette};
-use glurmo_model::summary::{self, Tally};
+use glurmo_model::summary::{self, Tally, node_groups};
 use glurmo_model::theme::Theme;
+use glurmo_model::tiles::Board;
 use glurmo_model::units::{percent, thousands};
 use glurmo_model::{Cluster, Delta, Occupancies, Snapshot};
-use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px, rgb, uniform_list};
+use gpui::{
+    Context, FontWeight, IntoElement, Pixels, ScrollHandle, Size, Window, canvas, div, prelude::*,
+    px, rgb, uniform_list,
+};
 
 use crate::colors::Colors;
 use crate::jobs::{self, COLUMNS, Row};
-use crate::tiles::Board;
+use crate::tiles::{Ink, Scene};
 
 /// The state of the connection to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +48,12 @@ pub struct Dashboard {
     link: Link,
     theme: Option<Theme>,
     colors: Option<Colors>,
-    board: Board,
+    coloring: Option<Coloring>,
+    /// The tiles as last painted, and the panel size they fit.
+    scene: Option<(Size<Pixels>, Rc<Scene>)>,
+    /// The board's height while it overflows its panel.
+    overflow: Option<Pixels>,
+    tiles: ScrollHandle,
     order: Order,
     rows: Vec<Row>,
 }
@@ -57,7 +68,10 @@ impl Dashboard {
             link: Link::Connecting,
             theme: None,
             colors: None,
-            board: Board::default(),
+            coloring: None,
+            scene: None,
+            overflow: None,
+            tiles: ScrollHandle::new(),
             order: Order::default(),
             rows: Vec::new(),
         }
@@ -99,12 +113,75 @@ impl Dashboard {
 
     /// Works out what the tiles and rows show, once per change rather than once per frame.
     fn refresh(&mut self) {
-        if let Some(theme) = &self.theme {
-            let coloring: Coloring =
-                Palette::of_theme(theme).coloring(&self.cluster, &self.occupancy);
-            self.board = Board::of(&self.cluster, &self.occupancy, theme, &coloring);
-        }
+        self.coloring = self
+            .theme
+            .as_ref()
+            .map(|theme| Palette::of_theme(theme).coloring(&self.cluster, &self.occupancy));
+        self.scene = None;
         self.rows = jobs::rows(&self.cluster, self.order);
+    }
+
+    /// The tiles fit to a panel of `panel` size, laid out again only when the cluster or the size
+    /// changed. Asks for another render when the board starts or stops overflowing the panel.
+    fn scene(&mut self, panel: Size<Pixels>, window: &Window, cx: &mut Context<Self>) -> Rc<Scene> {
+        if let Some((size, scene)) = &self.scene
+            && *size == panel
+        {
+            return Rc::clone(scene);
+        }
+        let (Some(theme), Some(coloring)) = (&self.theme, &self.coloring) else {
+            return Rc::default();
+        };
+        let groups = node_groups(&self.cluster, Grouping::Hardware);
+        let board = Board::fit(
+            &groups,
+            f64::from(f32::from(panel.width)),
+            f64::from(f32::from(panel.height)),
+        );
+        let ink = Ink {
+            theme,
+            cluster: &self.cluster,
+            occupancy: &self.occupancy,
+            coloring,
+            text: window.text_system(),
+        };
+        let scene = Rc::new(ink.scene(&groups, &board));
+        let overflow = (scene.height > panel.height).then_some(scene.height);
+        if overflow != self.overflow {
+            self.overflow = overflow;
+            // A notify while the window prepaints is dropped, so ask on the next frame.
+            let view = cx.entity();
+            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+        }
+        self.scene = Some((panel, Rc::clone(&scene)));
+        scene
+    }
+
+    /// The tiles, on a canvas that fills the panel, or grows past it and scrolls when even the
+    /// smallest tiles overflow it.
+    fn tiles(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        let panel = self.tiles.clone();
+        let board = canvas(
+            move |bounds, window, cx| {
+                let visible = Size {
+                    width: bounds.size.width,
+                    height: panel.bounds().size.height,
+                };
+                view.update(cx, |this, cx| this.scene(visible, window, cx))
+            },
+            |bounds, scene: Rc<Scene>, window, cx| scene.paint(bounds.origin, window, cx),
+        )
+        .w_full()
+        .h_full()
+        .when_some(self.overflow, Styled::min_h);
+        div()
+            .id("tiles")
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.tiles)
+            .child(board)
     }
 
     /// The job list: headings that sort it, over rows that only draw while in view.
@@ -244,8 +321,30 @@ impl Render for Dashboard {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(div().flex_1().min_w_0().child(self.board.render(&colors)))
+                    .child(self.tiles(cx))
                     .child(self.jobs(&colors, cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, size};
+
+    use super::*;
+    use crate::fixtures;
+
+    #[gpui::test]
+    fn a_board_too_tall_for_its_panel_scrolls_and_one_that_fits_does_not(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| fixtures::dashboard());
+        let scrolls = |cx: &mut gpui::VisualTestContext, width: f32, height: f32| {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.update(Window::simulate_next_frame);
+            cx.run_until_parked();
+            view.read_with(cx, |this, _| this.tiles.max_offset().y > px(0.))
+        };
+        assert!(scrolls(cx, 500., 150.));
+        assert!(!scrolls(cx, 1600., 1000.));
     }
 }

@@ -1,192 +1,314 @@
-//! Every node's cores and GPUs, colored by who holds them, in the groups the hardware falls into.
+//! Every node's cores and GPUs, colored by who holds them, where `glurmo_model::tiles` places them.
 
-use std::rc::Rc;
-
-use glurmo_model::layout::Grouping;
 use glurmo_model::palette::Coloring;
-use glurmo_model::summary::node_groups;
+use glurmo_model::summary::NodeGroup;
 use glurmo_model::theme::Theme;
-use glurmo_model::{Cluster, Occupancies, Owner};
+use glurmo_model::tiles::{Board, Chip, Gauges, Label, Rect, Style, Tile, Track, note};
+use glurmo_model::units::{gigabytes, load};
+use glurmo_model::{Cluster, Node, Occupancies, Owner, UnixTime};
 use gpui::{
-    Bounds, IntoElement, Pixels, Rgba, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, BorderStyle, Bounds, FontWeight, PaintQuad, Pixels, Point, Rgba, ShapedLine, SharedString,
+    TextAlign, TextRun, Window, WindowTextSystem, font, point, px, quad, size,
 };
 
-use crate::colors::{Colors, rgba};
+use crate::colors::{fade, rgba};
 
-/// Cells across a node's tile.
-const COLUMNS: usize = 16;
-/// A cell's side.
-const CELL: f32 = 7.;
-/// The gap between cells.
-const GAP: f32 = 1.;
-
-/// The colors of every cell, worked out once per change of the cluster.
+/// What the board paints, worked out once per change and size rather than once per frame, with
+/// places measured from the board's top left.
 #[derive(Default)]
-pub struct Board {
-    groups: Vec<Group>,
+pub struct Scene {
+    quads: Vec<PaintQuad>,
+    texts: Vec<(Point<Pixels>, ShapedLine)>,
+    /// The height the board needs.
+    pub height: Pixels,
 }
 
-/// A titled group of nodes.
-struct Group {
-    name: String,
-    tiles: Vec<Tile>,
-}
-
-/// One node: its name and the color of each core and GPU.
-struct Tile {
-    name: String,
-    name_color: Rgba,
-    cells: Rc<Cells>,
-}
-
-/// A node's cells, which its canvas paints.
-struct Cells {
-    cores: Vec<Rgba>,
-    gpus: Vec<Rgba>,
-}
-
-impl Board {
-    /// The board for `cluster`, whose cores `occupancy` places and `coloring` colors under `theme`.
-    pub fn of(
-        cluster: &Cluster,
-        occupancy: &Occupancies,
-        theme: &Theme,
-        coloring: &Coloring,
-    ) -> Self {
-        let now = cluster.at.unwrap_or_default();
-        let held = |owner: Owner| match owner {
-            Owner::Attempt(key) => cluster.running.get(&key).map_or_else(
-                || rgba(&theme.ui.muted),
-                |running| {
-                    coloring
-                        .core(&running.attempt, now)
-                        .or(coloring.rest())
-                        .map_or_else(|| rgba(&theme.rest()), rgba)
-                },
-            ),
-            Owner::Hidden => rgba(&theme.ui.muted),
-        };
-        let groups = node_groups(cluster, Grouping::Hardware)
-            .into_iter()
-            .map(|group| Group {
-                name: group.name,
-                tiles: group
-                    .nodes
-                    .into_iter()
-                    .map(|node| {
-                        let free = rgba(&theme.free(node));
-                        let paint = |cells: &[Option<Owner>]| {
-                            cells.iter().map(|cell| cell.map_or(free, held)).collect()
-                        };
-                        let (cores, gpus) = occupancy
-                            .get(&node.name)
-                            .map_or_else(Default::default, |cells| {
-                                (paint(&cells.cores), paint(&cells.gpus))
-                            });
-                        Tile {
-                            name: node.name.0.clone(),
-                            name_color: rgba(theme.state.out(node).unwrap_or(&theme.ui.subtle)),
-                            cells: Rc::new(Cells { cores, gpus }),
-                        }
-                    })
-                    .collect(),
-            })
-            .collect();
-        Self { groups }
-    }
-
-    /// The board's groups, each a heading over its wrapped tiles.
-    pub fn render(&self, colors: &Colors) -> impl IntoElement {
-        div()
-            .id("tiles")
-            .size_full()
-            .overflow_y_scroll()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .children(self.groups.iter().map(|group| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .child(div().text_color(colors.muted).child(group.name.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .children(group.tiles.iter().map(|tile| tile.render(colors))),
-                    )
-            }))
-    }
-}
-
-impl Tile {
-    /// The node's name over its cells.
-    fn render(&self, colors: &Colors) -> impl IntoElement {
-        let cells = Rc::clone(&self.cells);
-        let (width, height) = cells.extent();
-        div()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .p_1p5()
-            .rounded_sm()
-            .bg(colors.surface)
-            .child(
-                div()
-                    .text_xs()
-                    .font_family(colors.mono.clone())
-                    .text_color(self.name_color)
-                    .child(self.name.clone()),
-            )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, _| cells.paint(bounds, window),
-                )
-                .w(width)
-                .h(height),
-            )
-    }
-}
-
-impl Cells {
-    /// The size of the cores' rows, with the GPUs' row under them.
-    fn extent(&self) -> (Pixels, Pixels) {
-        let rows = rows(self.cores.len()) + rows(self.gpus.len());
-        let side = |count: usize| px(offset(count) - GAP);
-        (side(COLUMNS), side(rows.max(1)))
-    }
-
-    /// Paints the cores row by row from the top left, then the GPUs on rows of their own.
-    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let gpu_top = rows(self.cores.len());
-        let cells = self
-            .cores
-            .iter()
-            .enumerate()
-            .map(|(i, color)| (i, 0, color));
-        let gpus = self
-            .gpus
-            .iter()
-            .enumerate()
-            .map(|(i, color)| (i, gpu_top, color));
-        for (index, top, color) in cells.chain(gpus) {
-            let (row, column) = (top + index / COLUMNS, index % COLUMNS);
-            let origin = bounds.origin + point(px(offset(column)), px(offset(row)));
-            window.paint_quad(fill(Bounds::new(origin, size(px(CELL), px(CELL))), *color));
+impl Scene {
+    /// Paints the scene with its top left at `origin`.
+    pub fn paint(&self, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        for quad in &self.quads {
+            window.paint_quad(PaintQuad {
+                bounds: Bounds::new(quad.bounds.origin + origin, quad.bounds.size),
+                ..quad.clone()
+            });
+        }
+        for (at, line) in &self.texts {
+            let height = line.ascent + line.descent;
+            let _ = line.paint(*at + origin, height, TextAlign::Left, None, window, cx);
         }
     }
 }
 
-/// How far the `count`th cell starts from the first.
-fn offset(count: usize) -> f32 {
-    f32::from(u16::try_from(count).unwrap_or(u16::MAX)) * (CELL + GAP)
+/// What painting the board needs at hand.
+pub struct Ink<'a> {
+    /// The theme.
+    pub theme: &'a Theme,
+    /// The cluster.
+    pub cluster: &'a Cluster,
+    /// Who holds each core and GPU.
+    pub occupancy: &'a Occupancies,
+    /// How cores are colored.
+    pub coloring: &'a Coloring,
+    /// Shapes text.
+    pub text: &'a WindowTextSystem,
 }
 
-/// Rows that `count` cells fill.
-fn rows(count: usize) -> usize {
-    count.div_ceil(COLUMNS)
+/// A weight and size of the theme's sans or mono face.
+struct Face {
+    weight: f32,
+    size: f32,
+    mono: bool,
+}
+
+const fn face(weight: f32, size: f32, mono: bool) -> Face {
+    Face { weight, size, mono }
+}
+
+impl Ink<'_> {
+    /// The scene of `board`, whose labels index `groups`.
+    pub fn scene(&self, groups: &[NodeGroup], board: &Board) -> Scene {
+        let mut scene = Scene {
+            height: length(board.height),
+            ..Scene::default()
+        };
+        for label in &board.labels {
+            self.label(&mut scene, &groups[label.group], label);
+        }
+        for tile in &board.tiles {
+            match board.style {
+                Style::Full => self.tile(&mut scene, tile),
+                Style::Brief { one_line } => self.brief(&mut scene, tile, one_line),
+            }
+        }
+        scene
+    }
+
+    fn line(&self, text: &str, face: &Face, color: Rgba) -> ShapedLine {
+        let fonts = &self.theme.fonts;
+        let family = if face.mono { &fonts.mono } else { &fonts.sans };
+        let text = SharedString::from(text.to_owned());
+        let run = TextRun {
+            len: text.len(),
+            font: gpui::Font {
+                weight: FontWeight(face.weight),
+                ..font(family.clone())
+            },
+            color: color.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        self.text.shape_line(text, px(face.size), &[run], None)
+    }
+
+    /// Sets `line` with its baseline starting at `(x, y)`.
+    fn put(scene: &mut Scene, line: ShapedLine, x: f64, y: f64) {
+        let at = point(length(x), length(y) - line.ascent);
+        scene.texts.push((at, line));
+    }
+
+    fn fill(scene: &mut Scene, rect: Rect, radius: f32, color: Rgba) {
+        scene.quads.push(quad(
+            bounds(rect),
+            px(radius),
+            color,
+            px(0.),
+            color,
+            BorderStyle::Solid,
+        ));
+    }
+
+    fn framed(scene: &mut Scene, rect: Rect, radius: f32, color: Rgba, border: Rgba) {
+        scene.quads.push(quad(
+            bounds(rect),
+            px(radius),
+            color,
+            px(1.),
+            border,
+            BorderStyle::Solid,
+        ));
+    }
+
+    fn label(&self, scene: &mut Scene, group: &NodeGroup, label: &Label) {
+        let ui = &self.theme.ui;
+        let baseline = label.y + 15.0;
+        let title = self.line(
+            &group.name.to_uppercase(),
+            &face(700., 12., false),
+            rgba(&ui.text),
+        );
+        let note_x = label.x + f64::from(f32::from(title.width)) + 10.0;
+        Self::put(scene, title, label.x, baseline);
+        let note = self.line(
+            &note(group, self.occupancy),
+            &face(500., 11., true),
+            rgba(&ui.muted),
+        );
+        Self::put(scene, note, note_x, baseline);
+    }
+
+    /// The color of a free cell on `node`: dimmed down or drain on a node that is out.
+    fn empty(&self, node: &Node) -> Rgba {
+        rgba(&self.theme.free(node))
+    }
+
+    /// The color of a cell held by `owner`, or `empty` when no one holds it.
+    fn cell(&self, owner: Option<Owner>, empty: Rgba) -> Rgba {
+        match owner {
+            None => empty,
+            Some(Owner::Attempt(key)) => self.cluster.running.get(&key).map_or_else(
+                || rgba(&self.theme.ui.muted),
+                |running| {
+                    self.coloring
+                        .core(&running.attempt, self.now())
+                        .or(self.coloring.rest())
+                        .map_or_else(|| rgba(&self.theme.rest()), rgba)
+                },
+            ),
+            Some(Owner::Hidden) => rgba(&self.theme.ui.muted),
+        }
+    }
+
+    fn now(&self) -> UnixTime {
+        self.cluster.at.unwrap_or_default()
+    }
+
+    fn cells(&self, node: &Node) -> (&[Option<Owner>], &[Option<Owner>]) {
+        self.occupancy
+            .get(&node.name)
+            .map_or((&[][..], &[][..]), |cells| {
+                (cells.cores.as_slice(), cells.gpus.as_slice())
+            })
+    }
+
+    fn tile(&self, scene: &mut Scene, tile: &Tile) {
+        let ui = &self.theme.ui;
+        let node = tile.node;
+        Self::framed(scene, tile.frame, 6., rgba(&ui.surface), rgba(&ui.overlay));
+        let (name_x, head) = tile.name;
+        let name = self.line(&node.name.0, &face(600., 12., true), rgba(&ui.text));
+        Self::put(scene, name, name_x, head);
+        if let (Some(word), Some(color)) = (node.trouble(), self.theme.state.out(node)) {
+            let word = self.line(&word.to_uppercase(), &face(700., 9.5, false), rgba(color));
+            let x = tile.head_right - f64::from(f32::from(word.width));
+            Self::put(scene, word, x, head);
+        }
+        let empty = self.empty(node);
+        let (cores, gpus) = self.cells(node);
+        let radius = tile
+            .cores
+            .first()
+            .map_or(1., |rect| if rect.w > 6.0 { 2. } else { 1. });
+        for (rect, owner) in tile.cores.iter().zip(cores) {
+            Self::fill(scene, *rect, radius, self.cell(*owner, empty));
+        }
+        for (rect, owner) in tile.gpus.iter().zip(gpus) {
+            self.gpu(scene, *rect, self.cell(*owner, empty), node);
+        }
+        if let Some(gauges) = tile.gauges {
+            self.gauges(scene, node, gauges);
+        }
+    }
+
+    /// A GPU package on `node` outlined in `color`: its die filled with the color in the middle, and
+    /// its memory stacks down each side in a darker shade.
+    fn gpu(&self, scene: &mut Scene, rect: Rect, color: Rgba, node: &Node) {
+        let surface = rgba(&self.theme.ui.surface);
+        let package = fade(rgba(&self.theme.ui.base), surface, 0.5);
+        Self::framed(scene, rect, 3., package, color);
+        let chip = Chip::in_package(rect, node);
+        for stack in chip.stacks {
+            Self::fill(scene, stack, 0.5, fade(color, surface, 0.65));
+        }
+        Self::fill(scene, chip.die, 1., color);
+    }
+
+    /// Load against CPUs, and memory allocated with what the OS has in use as a tick. The tracks start
+    /// after the wider label, and are left out when the tile has no room for them.
+    fn gauges(&self, scene: &mut Scene, node: &Node, gauges: Gauges) {
+        let subtle = rgba(&self.theme.ui.subtle);
+        let labels = [
+            format!("load {}", node.load.map_or_else(|| "-".to_owned(), load)),
+            format!(
+                "mem {}/{}",
+                gigabytes(node.mem_alloc_mb),
+                gigabytes(node.mem_mb)
+            ),
+        ]
+        .map(|label| self.line(&label, &face(500., 10., true), subtle));
+        let label_w = labels
+            .iter()
+            .map(|line| f64::from(f32::from(line.width)))
+            .fold(0.0, f64::max);
+        for (line, baseline) in labels.into_iter().zip(gauges.baselines) {
+            Self::put(scene, line, gauges.x, baseline);
+        }
+        let Some([load_track, mem_track]) = gauges.tracks(label_w) else {
+            return;
+        };
+        let cpus = f64::from(node.cpus.max(1));
+        self.track(scene, load_track, None, node.load.map(|load| load / cpus));
+        let mem = node.mem_mb.max(1);
+        #[expect(clippy::cast_precision_loss, reason = "megabytes fit in an f64")]
+        let fraction = |mb: u64| mb as f64 / mem as f64;
+        let used = node
+            .mem_free_mb
+            .map(|free| fraction(node.mem_mb.saturating_sub(free)));
+        self.track(scene, mem_track, Some(fraction(node.mem_alloc_mb)), used);
+    }
+
+    /// A gauge track with an optional band from its start and an optional tick, both as fractions.
+    fn track(&self, scene: &mut Scene, track: Track, band: Option<f64>, tick: Option<f64>) {
+        let ui = &self.theme.ui;
+        Self::fill(scene, track.rail, 1.5, rgba(&ui.overlay));
+        if let Some(band) = band {
+            Self::fill(scene, track.band(band), 1.5, rgba(&ui.muted));
+        }
+        if let Some(tick) = tick {
+            Self::fill(scene, track.tick(tick), 1., rgba(&ui.text));
+        }
+    }
+
+    /// A node's name and a bar of its cores by user, then its GPUs.
+    fn brief(&self, scene: &mut Scene, tile: &Tile, one_line: bool) {
+        let ui = &self.theme.ui;
+        let node = tile.node;
+        Self::fill(scene, tile.frame, 4., rgba(&ui.surface));
+        let name_color = rgba(self.theme.state.out(node).unwrap_or(&ui.text));
+        let size = if one_line { 10. } else { 10.5 };
+        let name = self.line(&node.name.0, &face(600., size, true), name_color);
+        Self::put(scene, name, tile.name.0, tile.name.1);
+        let empty = self.empty(node);
+        let (cores, gpus) = self.cells(node);
+        let Some(bar) = tile.bar else {
+            return;
+        };
+        Self::fill(scene, bar, 2., empty);
+        let held = cores
+            .iter()
+            .flatten()
+            .map(|owner| self.cell(Some(*owner), empty));
+        for (run, color) in tile.runs(held) {
+            Self::fill(scene, run, 0., color);
+        }
+        for (rect, owner) in tile.gpus.iter().zip(gpus) {
+            Self::fill(scene, *rect, 1.5, self.cell(*owner, empty));
+        }
+    }
+}
+
+/// A board length in pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "board lengths are a few thousand pixels"
+)]
+fn length(value: f64) -> Pixels {
+    px(value as f32)
+}
+
+fn bounds(rect: Rect) -> Bounds<Pixels> {
+    Bounds::new(
+        point(length(rect.x), length(rect.y)),
+        size(length(rect.w), length(rect.h)),
+    )
 }

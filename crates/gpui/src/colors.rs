@@ -40,6 +40,17 @@ impl Colors {
     }
 }
 
+/// `color` moved toward `toward`, keeping `keep` of itself.
+pub fn fade(color: Rgba, toward: Rgba, keep: f32) -> Rgba {
+    let mix = |from: f32, to: f32| from * keep + to * (1. - keep);
+    Rgba {
+        r: mix(color.r, toward.r),
+        g: mix(color.g, toward.g),
+        b: mix(color.b, toward.b),
+        a: color.a,
+    }
+}
+
 /// `color` for gpui.
 pub fn rgba(color: &Color) -> Rgba {
     let (r, g, b) = color.rgb();
