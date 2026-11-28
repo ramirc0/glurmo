@@ -10,6 +10,7 @@ pub mod palette;
 pub mod sse;
 pub mod summary;
 pub mod theme;
+pub mod tiles;
 pub mod units;
 pub mod usage;
 

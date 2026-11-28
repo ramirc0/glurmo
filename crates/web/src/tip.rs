@@ -6,7 +6,7 @@ use glurmo_model::units::{gigabytes, load, since, span};
 use glurmo_model::{Attempt, Cluster, JobState, Node, Occupancies, Occupancy, Owner};
 use leptos::prelude::*;
 
-use crate::tiles::{Spot, owner_at};
+use glurmo_model::tiles::{Spot, owner_at};
 
 /// The most holders a node's tooltip lists.
 const HOLDERS: usize = 6;
