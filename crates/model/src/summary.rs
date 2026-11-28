@@ -76,6 +76,24 @@ pub fn gpus(cluster: &Cluster, occupancy: &Occupancies) -> Tally {
     usable_tally(cluster, occupancy, |cells| &cells.gpus)
 }
 
+/// Pending tasks, counting each array task that has not started.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::Cluster;
+/// use glurmo_model::summary::pending_tasks;
+///
+/// assert_eq!(pending_tasks(&Cluster::default()), 0);
+/// ```
+pub fn pending_tasks(cluster: &Cluster) -> u64 {
+    cluster
+        .queue
+        .values()
+        .map(|attempt| u64::from(attempt.tasks()))
+        .sum()
+}
+
 fn usable_tally(
     cluster: &Cluster,
     occupancy: &Occupancies,

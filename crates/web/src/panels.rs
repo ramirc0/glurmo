@@ -92,16 +92,11 @@ pub fn Header() -> impl IntoView {
     let totals = move || {
         state.cluster.with(|cluster| {
             state.occupancy.with(|occupancy| {
-                let pending: u64 = cluster
-                    .queue
-                    .values()
-                    .map(|attempt| u64::from(attempt.tasks()))
-                    .sum();
                 (
                     summary::cores(cluster, occupancy),
                     summary::gpus(cluster, occupancy),
                     cluster.running.len() as u64,
-                    pending,
+                    summary::pending_tasks(cluster),
                 )
             })
         })

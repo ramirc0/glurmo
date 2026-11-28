@@ -9,6 +9,7 @@ use super::feed::Link;
 use super::view::Scene;
 use crate::clock::clock;
 use glurmo_model::UnixTime;
+use glurmo_model::summary::pending_tasks;
 use glurmo_model::units::{percent, since, thousands};
 
 /// Eighth blocks, from empty to full.
@@ -32,11 +33,6 @@ pub fn header(scene: &Scene, area: Rect, buf: &mut Buffer) {
     );
     let cores = scene.cores();
     let gpus = scene.gpus();
-    let pending: u64 = cluster
-        .queue
-        .values()
-        .map(|attempt| u64::from(attempt.tasks()))
-        .sum();
     let label = |text: &str| Span::styled(format!("{text} "), tones.muted);
     let value = |text: String| Span::styled(text, tones.text);
     let mut spans = vec![
@@ -70,7 +66,7 @@ pub fn header(scene: &Scene, area: Rect, buf: &mut Buffer) {
         label("running"),
         value(format!("{}   ", thousands(cluster.running.len() as u64))),
         label("pending"),
-        value(thousands(pending)),
+        value(thousands(pending_tasks(cluster))),
     ]);
     buf.set_line(area.x, area.y, &Line::from(spans), area.width);
 
