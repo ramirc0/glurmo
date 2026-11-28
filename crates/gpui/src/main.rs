@@ -6,6 +6,10 @@
 mod colors;
 mod dashboard;
 mod feed;
+#[cfg(test)]
+mod fixtures;
+mod jobs;
+mod tiles;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -92,6 +96,7 @@ mod tests {
     use gpui::HeadlessAppContext;
 
     use super::*;
+    use crate::dashboard::News;
 
     /// Renders the window offscreen and saves it as `target/shot.png`. Run it on a software Vulkan
     /// driver, so it claims no GPU: `just gpui-shot`.
@@ -108,8 +113,14 @@ mod tests {
         );
         cx.update(add_fonts);
         let window = cx
-            .open_window(size(px(800.), px(500.)), |_, cx| {
-                cx.new(|_| Dashboard::new())
+            .open_window(size(px(1600.), px(1000.)), |_, cx| {
+                cx.new(|_| {
+                    let mut view = Dashboard::new();
+                    view.take_theme(fixtures::miami());
+                    view.take_news(vec![News::Snapshot(Box::new(fixtures::busy()))]);
+                    view.connected();
+                    view
+                })
             })
             .unwrap();
         cx.run_until_parked();

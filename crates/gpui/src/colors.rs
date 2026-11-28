@@ -10,6 +10,8 @@ pub struct Colors {
     pub base: Rgba,
     /// Panels.
     pub surface: Rgba,
+    /// Raised elements, such as a row under the pointer.
+    pub overlay: Rgba,
     /// Faint text.
     pub muted: Rgba,
     /// Text.
@@ -28,6 +30,7 @@ impl Colors {
         Self {
             base: rgba(&theme.ui.base),
             surface: rgba(&theme.ui.surface),
+            overlay: rgba(&theme.ui.overlay),
             muted: rgba(&theme.ui.muted),
             text: rgba(&theme.ui.text),
             down: rgba(&theme.state.down),

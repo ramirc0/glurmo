@@ -119,7 +119,7 @@ pub async fn load_theme(
         match read_json::<Theme>(&*http, &url).await {
             Ok(theme) => {
                 let _ = view.update(cx, |view, cx| {
-                    view.take_theme(&theme);
+                    view.take_theme(theme);
                     cx.notify();
                 });
                 return;
