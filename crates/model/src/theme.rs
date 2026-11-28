@@ -260,6 +260,29 @@ pub struct Fonts {
 }
 
 impl Theme {
+    /// The color of holders the palette gives none of their own when it names no rest color: a quiet one
+    /// between the muted text and free cores.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::theme::Theme;
+    ///
+    /// # let json = r##"{
+    /// #     "name": "Mono",
+    /// #     "ui": {"base": "#000000", "surface": "#111111", "overlay": "#222222",
+    /// #            "muted": "#646464", "subtle": "#909090", "text": "#ffffff"},
+    /// #     "state": {"free": "#000000", "down": "#ff0000", "drain": "#ffff00"},
+    /// #     "users": [], "fonts": {"sans": "Hanken Grotesk", "mono": "CommitMono Nerd Font"}
+    /// # }"##;
+    /// let theme: Theme = serde_json::from_str(json).unwrap();
+    /// assert_eq!(String::from(theme.rest()), "#373737");
+    /// ```
+    #[must_use]
+    pub fn rest(&self) -> Color {
+        self.ui.muted.mix(&self.state.free, 0.45)
+    }
+
     /// The theme as CSS variables on `:root`: `--base` through `--text`, `--free`, `--down`, `--drain`,
     /// `--user-0` onward, `--sans` and `--mono`.
     ///

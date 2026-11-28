@@ -50,13 +50,12 @@ impl Rgb {
     }
 }
 
-/// A color `coloring` gave, for the canvas. `None` is the rest color: the palette's own, or a quiet
-/// one between the theme's muted text and its free cores.
+/// A color `coloring` gave, for the canvas. `None` is the rest color: the palette's own, or the
+/// theme's.
 pub fn painted(theme: &Theme, coloring: &Coloring, color: Option<&Color>) -> Rgb {
-    color.or(coloring.rest()).map_or_else(
-        || Rgb::of(&theme.ui.muted).fade(Rgb::of(&theme.state.free), 0.55),
-        Rgb::of,
-    )
+    color
+        .or(coloring.rest())
+        .map_or_else(|| Rgb::of(&theme.rest()), Rgb::of)
 }
 
 /// How to show `login`: the full name when the server sends one.
