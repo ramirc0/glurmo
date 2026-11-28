@@ -1,6 +1,7 @@
 //! The panels drawn as HTML: the header, tables of users, the queue, partitions, nodes and your jobs,
 //! the ticker, and the key line.
 
+use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::QueueBy;
 use glurmo_model::summary::{self, Holding, group_holdings, holdings, partition_loads, waiting};
 use glurmo_model::units::{percent, since, span, thousands};
@@ -9,7 +10,7 @@ use leptos::prelude::*;
 
 use crate::feed::Unread;
 use crate::paint::{Rgb, clock, painted};
-use crate::state::{Highlight, Link, State};
+use crate::state::{Link, State};
 use glurmo_model::palette::{Coloring, JobColor};
 use glurmo_model::theme::Color;
 

@@ -1,21 +1,20 @@
 //! What every panel reads: the cluster as the stream builds it, the picked theme and layout, and what
 //! the page's address asks for.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use leptos::prelude::*;
 
 use crate::feed::Unread;
 use crate::replay::{Engine, Playhead};
 use crate::tree::Path;
+use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::{Layout, Pane};
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::summary::Ticker;
 use glurmo_model::theme::{DEFAULT_THEME, Theme};
 use glurmo_model::usage::Usage;
-use glurmo_model::{
-    AttemptKey, Cluster, GroupName, Login, Node, NodeName, Occupancies, PartitionName, UnixTime,
-};
+use glurmo_model::{Cluster, Login, Occupancies, UnixTime};
 
 /// The layout shown when the address names none, or one that does not exist.
 pub const DEFAULT_LAYOUT: &str = "web";
@@ -29,34 +28,6 @@ pub enum Link {
     Live,
     /// The stream broke at this many milliseconds since the epoch, and the browser is reconnecting.
     Lost(f64),
-}
-
-/// What the Tiles panel lights up while everything else fades.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Highlight {
-    /// One user's cores and GPUs.
-    User(Login),
-    /// The cores and GPUs of one group's members.
-    Group(GroupName),
-    /// The nodes in one partition.
-    Partition(PartitionName),
-    /// One node.
-    Node(NodeName),
-    /// The job under the pointer on the Tiles panel. The job list lights its row and scrolls to it.
-    Job(AttemptKey),
-    /// The jobs in a row of the job list.
-    Jobs(BTreeSet<AttemptKey>),
-}
-
-impl Highlight {
-    /// Whether `node`'s whole tile fades. A user or job highlight fades cores, not tiles.
-    pub fn fades(&self, node: &Node) -> bool {
-        match self {
-            Self::User(_) | Self::Group(_) | Self::Job(_) | Self::Jobs(_) => false,
-            Self::Partition(partition) => !node.partitions.contains(partition),
-            Self::Node(name) => node.name != *name,
-        }
-    }
 }
 
 /// The page's state. Every field is a signal, so the whole is `Copy` and panels take it from context.
@@ -376,6 +347,7 @@ fn longest_history(pane: &Pane) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glurmo_model::NodeName;
 
     #[test]
     fn pick_names_the_entry_it_settles_on() {

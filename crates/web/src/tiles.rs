@@ -1,6 +1,7 @@
 //! Every core and GPU, colored by who holds it, in a tile per node, with nodes in groups, where
 //! `glurmo_model::tiles` places them.
 
+use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::Grouping;
 use glurmo_model::palette::Coloring;
 use glurmo_model::summary::{NodeGroup, node_groups};
@@ -14,13 +15,8 @@ use web_sys::CanvasRenderingContext2d;
 
 use crate::paint::{Rgb, Surface, painted};
 use crate::replay::{Cell, Effect, Effects};
-use crate::state::{Highlight, State};
+use crate::state::State;
 use crate::tip::Placed;
-
-/// How much of its color a faded core keeps when someone else is highlighted.
-const FADED: f64 = 0.22;
-/// How opaque a node's tile stays when a highlight leaves it out.
-const FADED_TILE: f64 = 0.3;
 
 /// Lights what the pointer is on: the job that holds a core or GPU, else the node. Clears what it lit
 /// once the pointer leaves the tiles. Highlights from elsewhere stay until the pointer finds a tile.
@@ -222,7 +218,7 @@ impl Ink<'_> {
         for tile in &board.tiles {
             let faded = self.highlight.is_some_and(|light| light.fades(tile.node));
             self.context
-                .set_global_alpha(if faded { FADED_TILE } else { 1.0 });
+                .set_global_alpha(if faded { Highlight::FADED_TILE } else { 1.0 });
             match board.style {
                 Style::Full => self.tile(tile),
                 Style::Brief { one_line } => self.brief(tile, one_line),
@@ -262,32 +258,27 @@ impl Ink<'_> {
     /// The color of a cell held by `owner`, or `empty` when no one holds it.
     fn cell(&self, owner: Option<Owner>, empty: Rgb) -> Rgb {
         let free = Self::rgb(&self.theme.state.free);
-        let (color, login, key) = match owner {
-            None => return empty,
-            Some(Owner::Hidden) => (Self::rgb(&self.theme.ui.muted), None, None),
-            Some(Owner::Attempt(key)) => match self.cluster.running.get(&key) {
-                Some(running) => {
-                    let login = &running.attempt.login;
+        let Some(owner) = owner else {
+            return empty;
+        };
+        let color = match owner {
+            Owner::Attempt(key) => self.cluster.running.get(&key).map_or_else(
+                || Self::rgb(&self.theme.ui.muted),
+                |running| {
                     let color = self.coloring.core(&running.attempt, self.now);
-                    (
-                        painted(self.theme, self.coloring, color),
-                        Some(login),
-                        Some(key),
-                    )
-                }
-                None => (Self::rgb(&self.theme.ui.muted), None, Some(key)),
-            },
+                    painted(self.theme, self.coloring, color)
+                },
+            ),
+            Owner::Hidden => Self::rgb(&self.theme.ui.muted),
         };
-        let lit = match self.highlight {
-            Some(Highlight::User(lit)) => login == Some(lit),
-            Some(Highlight::Group(lit)) => login
-                .and_then(|login| self.cluster.users.get(login))
-                .is_some_and(|user| user.groups.contains(lit)),
-            Some(Highlight::Job(lit)) => key == Some(*lit),
-            Some(Highlight::Jobs(lit)) => key.is_some_and(|key| lit.contains(&key)),
-            _ => true,
-        };
-        if lit { color } else { color.fade(free, FADED) }
+        let lit = self
+            .highlight
+            .is_none_or(|highlight| highlight.lights(self.cluster, owner));
+        if lit {
+            color
+        } else {
+            color.fade(free, Highlight::FADED)
+        }
     }
 
     fn tile(&self, tile: &Tile) {
@@ -491,48 +482,5 @@ impl Ink<'_> {
             .map_or((&[][..], &[][..]), |cells| {
                 (cells.cores.as_slice(), cells.gpus.as_slice())
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use glurmo_model::{NodeName, NodeState};
-
-    fn node(name: &str, cores: u32, gpus: u32) -> Node {
-        Node {
-            name: NodeName(name.into()),
-            partitions: Vec::new(),
-            state: NodeState::Idle,
-            flags: Vec::new(),
-            state_raw: "IDLE".into(),
-            reason: None,
-            cpus: cores * 2,
-            cpus_alloc: 0,
-            sockets: 2,
-            cores,
-            load: None,
-            mem_mb: 0,
-            mem_alloc_mb: 0,
-            mem_free_mb: None,
-            gpus,
-            gpus_used: 0,
-            gpu_model: None,
-            features: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn partition_and_node_highlights_fade_the_tiles_they_leave_out() {
-        let mut inside = node("z1", 4, 0);
-        inside.partitions = vec![glurmo_model::PartitionName("long".into())];
-        let outside = node("z2", 4, 0);
-        let partition = Highlight::Partition(glurmo_model::PartitionName("long".into()));
-        assert!(!partition.fades(&inside));
-        assert!(partition.fades(&outside));
-        let one = Highlight::Node(NodeName("z2".into()));
-        assert!(one.fades(&inside));
-        assert!(!one.fades(&outside));
-        assert!(!Highlight::User(glurmo_model::Login("otter".into())).fades(&outside));
     }
 }

@@ -4,15 +4,16 @@
 
 use std::collections::BTreeSet;
 
+use glurmo_model::highlight::{Highlight, Members};
 use glurmo_model::jobs::{GroupKey, JobGroup, Order, Phase, Search, job_groups};
 use glurmo_model::units::{count, gigabytes, since, span, thousands};
-use glurmo_model::{Attempt, AttemptKey, Cluster, NodeName};
+use glurmo_model::{Attempt, Cluster};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::paint::clock;
 use crate::panels::job_color;
-use crate::state::{Highlight, State};
+use crate::state::State;
 
 /// The most attempts an open group lists.
 const OPEN_ROWS: usize = 100;
@@ -365,37 +366,6 @@ impl Row {
             </Lit>
         }
         .into_any()
-    }
-}
-
-/// The jobs a row stands for, and the nodes they run on.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct Members {
-    keys: BTreeSet<AttemptKey>,
-    nodes: BTreeSet<NodeName>,
-}
-
-impl Members {
-    fn of(group: &JobGroup) -> Self {
-        Self {
-            keys: group.attempts.iter().map(|attempt| attempt.key).collect(),
-            nodes: group
-                .attempts
-                .iter()
-                .flat_map(|attempt| attempt.nodes.iter().cloned())
-                .collect(),
-        }
-    }
-
-    /// Whether the row lights up under `highlight`: its own, or one of its jobs or nodes under the
-    /// Tiles's pointer.
-    fn lit_by(&self, highlight: Option<&Highlight>) -> bool {
-        match highlight {
-            Some(Highlight::Job(key)) => self.keys.contains(key),
-            Some(Highlight::Node(node)) => self.nodes.contains(node),
-            Some(Highlight::Jobs(keys)) => *keys == self.keys,
-            _ => false,
-        }
     }
 }
 

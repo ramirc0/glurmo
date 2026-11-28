@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub mod highlight;
 pub mod jobs;
 pub mod layout;
 pub mod palette;

@@ -29,13 +29,14 @@ mod tree;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use glurmo_model::highlight::Highlight;
 use glurmo_model::summary::holdings;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use editor::{Editor, Sidebar};
 use settings::Settings;
-use state::{Address, Highlight, State};
+use state::{Address, State};
 use tree::Path;
 
 /// How long a wall display highlights each user.
