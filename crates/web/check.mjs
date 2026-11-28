@@ -54,6 +54,7 @@ const profile = mkdtempSync(join(process.env.SCRATCH ?? tmpdir(), "chrome-"));
 const browser = spawn(chrome, [
   "--headless=new",
   "--disable-gpu",
+  "--enable-unsafe-swiftshader",
   "--no-sandbox",
   "--hide-scrollbars",
   "--remote-debugging-port=0",
