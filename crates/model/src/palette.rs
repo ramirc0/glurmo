@@ -359,6 +359,23 @@ fn ranked<K: Ord + Clone>(now: Vec<(K, bool)>, mut used: BTreeMap<K, u64>) -> Ve
         .collect()
 }
 
+/// How a job list colors a job.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::palette::JobColor;
+///
+/// assert_ne!(JobColor::Cores(None), JobColor::Plain);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobColor<'a> {
+    /// As its cores: a palette color, or `None` for the rest color.
+    Cores(Option<&'a Color>),
+    /// The view's plain text color.
+    Plain,
+}
+
 /// Who takes which color: a [`Palette`] worked out for one moment of a cluster. `None` from a lookup
 /// means the rest color.
 ///
@@ -480,6 +497,41 @@ impl Coloring {
         let steps = i64::try_from(self.steps.len()).ok()?;
         let step = usize::try_from(left.checked_mul(steps)?.checked_div(within.seconds())?).ok()?;
         self.steps.get(step.min(self.steps.len().checked_sub(1)?))
+    }
+
+    /// How a job list colors `attempt` at `now`: as its cores. Under [`ColorBy::TimeLeft`], a job that
+    /// has not started has no time left to show, so it takes the plain color.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # let attempt = r#"{
+    /// #     "key": {"job": 4242, "submit": 1700000000}, "array": null, "login": "otter",
+    /// #     "partitions": ["5days"], "state": "pending", "state_raw": "PENDING", "cpus": 8,
+    /// #     "mem_mb": null, "gpus": 0, "time_limit_s": 86400, "start": null, "end": null,
+    /// #     "nodes": [], "reason": null, "name": "align"
+    /// # }"#;
+    /// use glurmo_model::{Attempt, Cluster, UnixTime};
+    /// use glurmo_model::palette::{JobColor, Palette};
+    ///
+    /// let time_left: Palette = serde_json::from_str(
+    ///     r#"{"name": "Time left", "by": {"TimeLeft": {"within": {"Hours": 12}}}}"#,
+    /// ).unwrap();
+    /// let plain: Palette = serde_json::from_str(r#"{"name": "Plain"}"#).unwrap();
+    /// let cluster = Cluster::default();
+    /// let attempt: Attempt = serde_json::from_str(attempt).unwrap();
+    /// let job = |palette: &Palette| {
+    ///     palette.coloring(&cluster, &cluster.occupancy()).job(&attempt, UnixTime(0)) == JobColor::Plain
+    /// };
+    /// assert!(job(&time_left), "a pending job has no time left to show");
+    /// assert!(!job(&plain));
+    /// ```
+    pub fn job(&self, attempt: &Attempt, now: UnixTime) -> JobColor<'_> {
+        if self.names_owners() || attempt.start.is_some() {
+            JobColor::Cores(self.core(attempt, now))
+        } else {
+            JobColor::Plain
+        }
     }
 
     /// The color of everyone and everything no lookup colors, or `None` for the view's quiet color.

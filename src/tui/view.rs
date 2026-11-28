@@ -12,7 +12,7 @@ use super::theme_colors::{ThemeColors, rgb};
 use super::{groups, header, history, jobs, mine, nodes, partitions, queue, ticker, tiles, users};
 use glurmo_model::jobs::Words;
 use glurmo_model::layout::{Direction, Pane, Size};
-use glurmo_model::palette::Coloring;
+use glurmo_model::palette::{Coloring, JobColor};
 use glurmo_model::summary::{self, Tally};
 use glurmo_model::theme;
 use glurmo_model::{Attempt, Cluster, Login, Occupancies, Owner, UnixTime};
@@ -83,13 +83,11 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The color of a job in the job list: what its cores take. Under a palette by time left, a job
-    /// that has not started has no time left to show, so it takes the plain color.
+    /// The color of a job in the job list.
     pub fn job_color(&self, attempt: &Attempt) -> Color {
-        if self.coloring.names_owners() || attempt.start.is_some() {
-            self.painted(self.coloring.core(attempt, self.now))
-        } else {
-            self.tones.subtle
+        match self.coloring.job(attempt, self.now) {
+            JobColor::Cores(color) => self.painted(color),
+            JobColor::Plain => self.tones.subtle,
         }
     }
 

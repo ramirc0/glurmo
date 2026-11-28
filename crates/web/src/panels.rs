@@ -10,7 +10,7 @@ use leptos::prelude::*;
 use crate::feed::Unread;
 use crate::paint::{Rgb, clock, painted};
 use crate::state::{Highlight, Link, State};
-use glurmo_model::palette::Coloring;
+use glurmo_model::palette::{Coloring, JobColor};
 use glurmo_model::theme::Color;
 
 /// The CSS color of `login` under the palette.
@@ -18,15 +18,14 @@ pub fn color_of(state: State, login: &Login) -> String {
     css_of(state, |coloring| coloring.user(login))
 }
 
-/// The CSS color of a job in the job list: what its cores take at `now`. Under a palette by time left,
-/// a job that has not started has no time left to show, so it takes the plain color.
+/// The CSS color of a job in the job list at `now`.
 pub fn job_color(state: State, attempt: &Attempt, now: glurmo_model::UnixTime) -> String {
     state.theme.with(|theme| {
         state.coloring.with(|coloring| match (theme, coloring) {
-            (Some(theme), Some(coloring)) if coloring.names_owners() || attempt.start.is_some() => {
-                painted(theme, coloring, coloring.core(attempt, now)).css()
-            }
-            (Some(_), Some(_)) => "var(--subtle)".to_owned(),
+            (Some(theme), Some(coloring)) => match coloring.job(attempt, now) {
+                JobColor::Cores(color) => painted(theme, coloring, color).css(),
+                JobColor::Plain => "var(--subtle)".to_owned(),
+            },
             _ => String::new(),
         })
     })
