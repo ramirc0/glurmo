@@ -25,21 +25,28 @@ web:
 web-check server out *args:
     node crates/web/check.mjs "$@"
 
-# Replay the busy fixture with every job in its own row and its first queue held twice over, about
-# 1,400 rows, and fail if hovering a row slows down after 200 rebuilds of the jobs table.
-hover-check port="8793": web
+# Write the busy fixture to OUT with every job in its own row and its first queue held twice over,
+# about 1,400 rows.
+busy-rows out:
     #!/usr/bin/env bash
     set -euo pipefail
-    server=
-    dir=$(mktemp -d -p "${SCRATCH:-${TMPDIR:-/tmp}}")
-    trap '[ -n "$server" ] && kill "$server"; rm -rf "$dir"' EXIT
     zstd -dc tests/fixtures/slurm-23.11/busy-15m.jsonl.zst | jq -c -s '
         def own: .name = "j\(.key.job)" | .array = null;
         def jobs: .call == "Jobs" and .answer.Ok;
         (first(.[] | select(jobs)).answer.Ok.Jobs | map(select(.state == "pending"))) as $queue
         | [range(1; 3) as $copy | $queue[] | .key.job += $copy * 10000000 | own] as $more
         | .[] | if jobs then .answer.Ok.Jobs |= map(own) + $more else . end
-        ' > "$dir/replay.jsonl"
+        ' > "{{out}}"
+
+# Replay the busy fixture with about 1,400 rows, and fail if hovering a row slows down after 200
+# rebuilds of the jobs table.
+hover-check port="8793": web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    server=
+    dir=$(mktemp -d -p "${SCRATCH:-${TMPDIR:-/tmp}}")
+    trap '[ -n "$server" ] && kill "$server"; rm -rf "$dir"' EXIT
+    just busy-rows "$dir/replay.jsonl"
     printf '(server: (listen: "127.0.0.1:{{port}}"))\n' > "$dir/config.ron"
     cargo build -q
     XDG_CONFIG_HOME="$dir" target/debug/glurmo --config "$dir/config.ron" \
@@ -126,3 +133,30 @@ gpui-check out port="8795": gpui-web
     server=$!
     until grep -q "serving on" "$dir/serve.log"; do kill -0 "$server"; sleep 0.2; done
     SCRATCH="$dir" node crates/web/check.mjs http://127.0.0.1:{{port}} "{{out}}" --query gpui/ --pull 3
+
+# Replay the busy fixture with about 1,400 rows at 10× to the web view, then to the gpui view, each in
+# the jobs layout from a fresh server. Print each one's first paint, main-thread time over 20 s and
+# pointer step times, and save their screenshots in the directory OUT.
+gpui-compare out port="8796": web gpui-web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    server=
+    dir=$(mktemp -d -p "${SCRATCH:-${TMPDIR:-/tmp}}")
+    trap '[ -n "$server" ] && kill "$server"; rm -rf "$dir"' EXIT
+    mkdir -p "{{out}}"
+    just busy-rows "$dir/replay.jsonl"
+    printf '(server: (listen: "127.0.0.1:{{port}}"))\n' > "$dir/config.ron"
+    cargo build -q
+    for view in web gpui; do
+        query=$([ "$view" = web ] && echo '?layout=jobs' || echo 'gpui/')
+        XDG_CONFIG_HOME="$dir" target/debug/glurmo --config "$dir/config.ron" \
+            serve --replay "$dir/replay.jsonl" --speed 10 2> "$dir/serve.log" &
+        server=$!
+        until grep -q "serving on" "$dir/serve.log"; do kill -0 "$server"; sleep 0.2; done
+        echo "== $view"
+        SCRATCH="$dir" node crates/web/check.mjs http://127.0.0.1:{{port}} "{{out}}/$view.png" \
+            --query "$query" --metrics 20 --eval "$(cat crates/web/pointer-check.js)" | grep -v Limits
+        kill "$server"
+        wait "$server" || true
+        server=
+    done
