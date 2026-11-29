@@ -1,7 +1,10 @@
 //! The root view: the cluster as the server's stream last described it.
 
 mod header;
+mod history;
 mod list;
+
+pub use history::SPAN_S;
 
 use std::rc::Rc;
 
@@ -16,6 +19,7 @@ use glurmo_model::theme::Theme;
 use glurmo_model::tiles::Spot;
 use glurmo_model::tiles::{Board, owner_at};
 use glurmo_model::tip::Tip;
+use glurmo_model::usage::Usage;
 use glurmo_model::{Cluster, Delta, Login, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
     App, Context, DispatchPhase, FocusHandle, IntoElement, MouseMoveEvent, Pixels, Point,
@@ -25,7 +29,8 @@ use gpui::{
 
 use crate::colors::Colors;
 use crate::jobs::{Listing, Picks};
-use crate::tiles::{Ink, Scene};
+use crate::scene::Scene;
+use crate::tiles::Ink;
 use crate::tip::Pointed;
 
 /// The state of the connection to the server.
@@ -81,6 +86,10 @@ pub struct Dashboard {
     search: FocusHandle,
     listing: Listing,
     list: UniformListScrollHandle,
+    /// Usage over the last day, or why it could not be read.
+    usage: Result<Usage, String>,
+    /// Where the pointer is across the history chart.
+    history_pointer: Option<Pixels>,
 }
 
 impl Dashboard {
@@ -104,6 +113,8 @@ impl Dashboard {
             search: cx.focus_handle(),
             listing: Listing::default(),
             list: UniformListScrollHandle::new(),
+            usage: Ok(Usage::default()),
+            history_pointer: None,
         }
     }
 
@@ -156,12 +167,22 @@ impl Dashboard {
         self.refresh();
     }
 
-    /// Works out what the tiles and rows show, once per change rather than once per frame.
+    /// Takes `usage` over the last day, or why it could not be read.
+    pub fn take_usage(&mut self, usage: Result<Usage, String>) {
+        self.usage = usage;
+        self.refresh();
+    }
+
+    /// Works out what the tiles and rows show, once per change rather than once per frame. A palette
+    /// that ranks users ranks them by what they held over the history chart's span.
     fn refresh(&mut self) {
-        self.coloring = self
-            .theme
-            .as_ref()
-            .map(|theme| Palette::of_theme(theme).coloring(&self.cluster, &self.occupancy));
+        let used = self.usage.as_ref().map_or_else(
+            |_| std::collections::HashMap::new(),
+            |usage| usage.totals(usage.to.0 - history::SPAN_S, usage.to.0),
+        );
+        self.coloring = self.theme.as_ref().map(|theme| {
+            Palette::of_theme(theme).coloring_over(&self.cluster, &self.occupancy, &used)
+        });
         self.scene = None;
         self.relist();
     }
@@ -252,7 +273,8 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// Where the middle of the first core a job holds sits in the window, and that job.
+    /// Where the middle of the first core a job holds sits in the window, and that job. Brief tiles
+    /// draw no cores, so on them it is the first GPU a job holds.
     #[cfg(test)]
     pub fn a_held_core(&self) -> (Point<Pixels>, AttemptKey) {
         let (panel, _) = self.scene.as_ref().expect("the tiles were painted");
@@ -260,25 +282,29 @@ impl Dashboard {
         let length = |length: Pixels| f64::from(f32::from(length));
         let board = Board::fit(&groups, length(panel.width), length(panel.height));
         let origin = self.tiles.bounds().origin;
-        board
-            .tiles
-            .iter()
-            .flat_map(|tile| (0..tile.cores.len()).map(move |core| (tile, core)))
-            .find_map(|(tile, core)| {
-                let Some(Owner::Attempt(key)) =
-                    owner_at(&self.occupancy, tile.node, Spot::Core(core))
-                else {
-                    return None;
-                };
-                let rect = tile.cores[core];
-                #[expect(clippy::cast_possible_truncation, reason = "a few thousand pixels")]
-                let middle = gpui::point(
-                    px((rect.x + rect.w / 2.0) as f32),
-                    px((rect.y + rect.h / 2.0) as f32),
-                );
-                Some((origin + middle, key))
-            })
-            .expect("a job holds a core")
+        let cores = board.tiles.iter().flat_map(|tile| {
+            let spots = tile.cores.iter().enumerate();
+            spots.map(move |(index, rect)| (tile, Spot::Core(index), *rect))
+        });
+        let gpus = board.tiles.iter().flat_map(|tile| {
+            let spots = tile.gpus.iter().enumerate();
+            spots.map(move |(index, rect)| (tile, Spot::Gpu(index), *rect))
+        });
+        let (rect, key) = cores
+            .chain(gpus)
+            .find_map(
+                |(tile, spot, rect)| match owner_at(&self.occupancy, tile.node, spot) {
+                    Some(Owner::Attempt(key)) => Some((rect, key)),
+                    _ => None,
+                },
+            )
+            .expect("a job holds a core or GPU");
+        #[expect(clippy::cast_possible_truncation, reason = "a few thousand pixels")]
+        let middle = gpui::point(
+            px((rect.x + rect.w / 2.0) as f32),
+            px((rect.y + rect.h / 2.0) as f32),
+        );
+        (origin + middle, key)
     }
 
     /// The tiles, on a canvas that fills the panel, or grows past it and scrolls when even the
@@ -343,6 +369,7 @@ impl Render for Dashboard {
                     .child(self.tiles(cx))
                     .child(self.jobs(&colors, window, cx)),
             )
+            .child(Self::history(&colors, cx))
             .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
 }
@@ -355,10 +382,10 @@ mod tests {
     use crate::fixtures;
     use crate::jobs::{Kind, Line};
 
-    /// The busy fixture in a 1600 by 1000 window.
+    /// The busy fixture in a 1600 by 1300 window, tall enough for full tiles.
     fn busy_window(cx: &mut TestAppContext) -> (gpui::Entity<Dashboard>, &mut VisualTestContext) {
         let (view, cx) = cx.add_window_view(|_, cx| fixtures::dashboard(cx));
-        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.simulate_resize(size(px(1600.), px(1300.)));
         cx.run_until_parked();
         (view, cx)
     }

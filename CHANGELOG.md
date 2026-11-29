@@ -7,7 +7,7 @@ All notable changes to glurmo are listed here. The format follows [Keep a Change
 ### Added
 
 - The guide walks through hosting the web view outside the cluster, with the chisel tunnel unit and the stack in `deploy/coolify`.
-- An experimental desktop view, drawn with gpui in `crates/gpui`, shows the header, every node's cores and the job list in a native window. `just gpui URL` runs it against a glurmo server. Its header and tiles look like the web view's, and the header keeps the time and says how long any trouble has lasted. The job list shows each job's state in its color and the web view's columns, and a click opens a group to list its jobs. Chips pick running or pending jobs or those with GPUs, and a search field narrows the list as you type. `--me LOGIN` adds a chip for your own jobs. Hovering one lights the job or node under the pointer and its rows in the job list, with the web view's tooltip.
+- An experimental desktop view, drawn with gpui in `crates/gpui`, shows the header, every node's cores and the job list in a native window. `just gpui URL` runs it against a glurmo server. Its header and tiles look like the web view's, and the header keeps the time and says how long any trouble has lasted. The job list shows each job's state in its color and the web view's columns, and a click opens a group to list its jobs. Chips pick running or pending jobs or those with GPUs, and a search field narrows the list as you type. `--me LOGIN` adds a chip for your own jobs. Under them, the last day's cores in use are stacked by user over the queue's depth, as in the web view, and a line marks the moment under the pointer. Hovering one lights the job or node under the pointer and its rows in the job list, with the web view's tooltip.
 
 ### Changed
 

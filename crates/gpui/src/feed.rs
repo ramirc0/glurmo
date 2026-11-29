@@ -7,15 +7,20 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::AsyncReadExt;
 use futures::future::{Either, select};
+use glurmo_model::UnixTime;
 use glurmo_model::sse::SseReader;
 use glurmo_model::theme::{DEFAULT_THEME, Theme};
+use glurmo_model::usage::{Step, Usage, step_for};
 use gpui::{AsyncApp, WeakEntity};
 use http_client::{AsyncBody, HttpClient, Request};
 
-use crate::dashboard::{Dashboard, News};
+use crate::dashboard::{Dashboard, News, SPAN_S};
 
 /// How long to wait before reconnecting, as the server's `retry` field also says.
 const RETRY: Duration = Duration::from_secs(5);
+
+/// How often usage history is read again.
+const USAGE_EVERY: Duration = Duration::from_secs(60);
 
 /// A stream that sends nothing for this long is dead. The server sends a keepalive every 15 s.
 const SILENCE: Duration = Duration::from_secs(45);
@@ -126,6 +131,39 @@ pub async fn load_theme(
             Err(error) => log::warn!("cannot read the theme at {url}: {error:#}"),
         }
         cx.background_executor().timer(RETRY).await;
+    }
+}
+
+/// Reads the last day of usage by login from the server at `base` into `view`, now and every minute,
+/// until the view goes away.
+pub async fn watch_usage(
+    http: Arc<dyn HttpClient>,
+    base: String,
+    view: WeakEntity<Dashboard>,
+    cx: &mut AsyncApp,
+) {
+    let step_s = step_for(SPAN_S);
+    loop {
+        let to = UnixTime::now().0;
+        let from = to - SPAN_S;
+        let url = format!("{base}/api/usage?from={from}&to={to}&step={step_s}&by=login");
+        let usage = read_json::<Vec<Step>>(&*http, &url)
+            .await
+            .map(|steps| Usage {
+                from: UnixTime(from),
+                to: UnixTime(to),
+                step_s,
+                steps,
+            })
+            .map_err(|error| format!("{error:#}"));
+        let taken = view.update(cx, |view, cx| {
+            view.take_usage(usage);
+            cx.notify();
+        });
+        if taken.is_err() {
+            return;
+        }
+        cx.background_executor().timer(USAGE_EVERY).await;
     }
 }
 

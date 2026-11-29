@@ -7,38 +7,10 @@ use glurmo_model::theme::Theme;
 use glurmo_model::tiles::{Board, Chip, Gauges, Label, Rect, Style, Tile, Track, note};
 use glurmo_model::units::{gigabytes, load};
 use glurmo_model::{Cluster, Node, Occupancies, Owner, UnixTime};
-use gpui::{
-    App, BorderStyle, Bounds, FontWeight, PaintQuad, Pixels, Point, Rgba, ShapedLine, SharedString,
-    TextAlign, TextRun, Window, WindowTextSystem, font, point, px, quad, size,
-};
+use gpui::{FontWeight, Rgba, ShapedLine, SharedString, TextRun, WindowTextSystem, font, px};
 
 use crate::colors::{fade, painted, rgba};
-
-/// What the board paints, worked out once per change and size rather than once per frame, with
-/// places measured from the board's top left.
-#[derive(Default)]
-pub struct Scene {
-    quads: Vec<PaintQuad>,
-    texts: Vec<(Point<Pixels>, ShapedLine)>,
-    /// The height the board needs.
-    pub height: Pixels,
-}
-
-impl Scene {
-    /// Paints the scene with its top left at `origin`.
-    pub fn paint(&self, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        for quad in &self.quads {
-            window.paint_quad(PaintQuad {
-                bounds: Bounds::new(quad.bounds.origin + origin, quad.bounds.size),
-                ..quad.clone()
-            });
-        }
-        for (at, line) in &self.texts {
-            let height = line.ascent + line.descent;
-            let _ = line.paint(*at + origin, height, TextAlign::Left, None, window, cx);
-        }
-    }
-}
+use crate::scene::{Scene, length};
 
 /// What painting the board needs at hand.
 #[derive(Clone, Copy)]
@@ -73,10 +45,8 @@ const fn face(weight: f32, size: f32, mono: bool) -> Face {
 impl Ink<'_> {
     /// The scene of `board`, whose labels index `groups`.
     pub fn scene(&self, groups: &[NodeGroup], board: &Board) -> Scene {
-        let mut scene = Scene {
-            height: length(board.height),
-            ..Scene::default()
-        };
+        let mut scene = Scene::default();
+        scene.height = length(board.height);
         for label in &board.labels {
             self.label(&mut scene, &groups[label.group], label);
         }
@@ -119,12 +89,6 @@ impl Ink<'_> {
         self.text.shape_line(text, px(face.size), &[run], None)
     }
 
-    /// Sets `line` with its baseline starting at `(x, y)`.
-    fn put(scene: &mut Scene, line: ShapedLine, x: f64, y: f64) {
-        let at = point(length(x), length(y) - line.ascent);
-        scene.texts.push((at, line));
-    }
-
     /// `color` at the ink's opacity.
     fn seen(&self, color: Rgba) -> Rgba {
         Rgba {
@@ -134,26 +98,11 @@ impl Ink<'_> {
     }
 
     fn fill(&self, scene: &mut Scene, rect: Rect, radius: f32, color: Rgba) {
-        let color = self.seen(color);
-        scene.quads.push(quad(
-            bounds(rect),
-            px(radius),
-            color,
-            px(0.),
-            color,
-            BorderStyle::Solid,
-        ));
+        scene.fill(rect, radius, self.seen(color));
     }
 
     fn framed(&self, scene: &mut Scene, rect: Rect, radius: f32, color: Rgba, border: Rgba) {
-        scene.quads.push(quad(
-            bounds(rect),
-            px(radius),
-            self.seen(color),
-            px(1.),
-            self.seen(border),
-            BorderStyle::Solid,
-        ));
+        scene.framed(rect, radius, self.seen(color), self.seen(border));
     }
 
     fn label(&self, scene: &mut Scene, group: &NodeGroup, label: &Label) {
@@ -165,13 +114,13 @@ impl Ink<'_> {
             rgba(&ui.text),
         );
         let note_x = label.x + f64::from(f32::from(title.width)) + 10.0;
-        Self::put(scene, title, label.x, baseline);
+        scene.put(title, label.x, baseline);
         let note = self.line(
             &note(group, self.occupancy),
             &face(500., 11., true),
             rgba(&ui.muted),
         );
-        Self::put(scene, note, note_x, baseline);
+        scene.put(note, note_x, baseline);
     }
 
     /// The color of a free cell on `node`: dimmed down or drain on a node that is out.
@@ -225,11 +174,11 @@ impl Ink<'_> {
         self.framed(scene, tile.frame, 6., rgba(&ui.surface), rgba(&ui.overlay));
         let (name_x, head) = tile.name;
         let name = self.line(&node.name.0, &face(600., 12., true), rgba(&ui.text));
-        Self::put(scene, name, name_x, head);
+        scene.put(name, name_x, head);
         if let (Some(word), Some(color)) = (node.trouble(), self.theme.state.out(node)) {
             let word = self.line(&word.to_uppercase(), &face(700., 9.5, false), rgba(color));
             let x = tile.head_right - f64::from(f32::from(word.width));
-            Self::put(scene, word, x, head);
+            scene.put(word, x, head);
         }
         let empty = self.empty(node);
         let (cores, gpus) = self.cells(node);
@@ -279,7 +228,7 @@ impl Ink<'_> {
             .map(|line| f64::from(f32::from(line.width)))
             .fold(0.0, f64::max);
         for (line, baseline) in labels.into_iter().zip(gauges.baselines) {
-            Self::put(scene, line, gauges.x, baseline);
+            scene.put(line, gauges.x, baseline);
         }
         let Some([load_track, mem_track]) = gauges.tracks(label_w) else {
             return;
@@ -315,7 +264,7 @@ impl Ink<'_> {
         let name_color = rgba(self.theme.state.out(node).unwrap_or(&ui.text));
         let size = if one_line { 10. } else { 10.5 };
         let name = self.line(&node.name.0, &face(600., size, true), name_color);
-        Self::put(scene, name, tile.name.0, tile.name.1);
+        scene.put(name, tile.name.0, tile.name.1);
         let empty = self.empty(node);
         let (cores, gpus) = self.cells(node);
         let Some(bar) = tile.bar else {
@@ -333,20 +282,4 @@ impl Ink<'_> {
             self.fill(scene, *rect, 1.5, self.cell(*owner, empty));
         }
     }
-}
-
-/// A board length in pixels.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "board lengths are a few thousand pixels"
-)]
-fn length(value: f64) -> Pixels {
-    px(value as f32)
-}
-
-fn bounds(rect: Rect) -> Bounds<Pixels> {
-    Bounds::new(
-        point(length(rect.x), length(rect.y)),
-        size(length(rect.w), length(rect.h)),
-    )
 }

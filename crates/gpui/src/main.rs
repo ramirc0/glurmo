@@ -9,6 +9,7 @@ mod feed;
 #[cfg(test)]
 mod fixtures;
 mod jobs;
+mod scene;
 mod tiles;
 mod tip;
 
@@ -59,6 +60,11 @@ fn run(http: Arc<dyn HttpClient>, server: String, me: Option<Login>) {
                     cx.spawn({
                         let (http, server) = (http.clone(), server.clone());
                         async move |view, cx| feed::load_theme(http, server, view, cx).await
+                    })
+                    .detach();
+                    cx.spawn({
+                        let (http, server) = (http.clone(), server.clone());
+                        async move |view, cx| feed::watch_usage(http, server, view, cx).await
                     })
                     .detach();
                     cx.spawn(async move |view, cx| feed::follow(http, server, view, cx).await)
@@ -143,7 +149,7 @@ mod tests {
     }
 
     /// Renders the window offscreen and saves it as `target/shot.png`, then with the pointer on a
-    /// held core as `target/shot-hover.png`. Run it on a software Vulkan driver, so it claims no GPU:
+    /// held core as `target/shot-hover.png`, then on the history chart as `target/shot-chart.png`. Run it on a software Vulkan driver, so it claims no GPU:
     /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
@@ -184,6 +190,23 @@ mod tests {
             .save(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/target/shot-hover.png"
+            ))
+            .unwrap();
+        let on_chart = MouseMoveEvent {
+            position: gpui::point(px(1480.), px(900.)),
+            pressed_button: None,
+            modifiers: Modifiers::none(),
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(on_chart), cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.capture_screenshot(window.into())
+            .unwrap()
+            .save(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/target/shot-chart.png"
             ))
             .unwrap();
         let background = *shot.get_pixel(10, 10);
