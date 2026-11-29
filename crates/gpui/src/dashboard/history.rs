@@ -5,22 +5,25 @@
 
 use std::time::Duration;
 
-use glurmo_model::chart::{AXIS, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, Stretch, Timeline};
+use glurmo_model::chart::{
+    AXIS, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, SPANS_S, Stretch, Timeline,
+};
 use glurmo_model::layout::StackBy;
 use glurmo_model::replay::{NEAR_NOW_S, SPEEDS};
 use glurmo_model::tiles::Rect;
-use glurmo_model::units::{horizon, thousands};
+use glurmo_model::units::{read_span, thousands, typed_span};
 use glurmo_model::{Login, UnixTime};
 use gpui::{
-    Context, DispatchPhase, Div, FontWeight, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollEvent, ShapedLine, SharedString, Size,
-    TextRun, Window, canvas, div, font, prelude::*, px, rgb,
+    Context, DispatchPhase, Div, Entity, Focusable, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollEvent, ShapedLine,
+    SharedString, Size, TextRun, Window, canvas, div, font, prelude::*, px, rgb,
 };
 
-use super::{Dashboard, chip};
+use super::{Dashboard, chip, control};
 use crate::clock::{clock, local, offset_s};
 use crate::colors::{Colors, painted};
 use crate::feed;
+use crate::field::{Edit, Field};
 use crate::scene::{Scene, length};
 
 /// How far back the chart looks unless the timeline picks a span, as the jobs layout's
@@ -29,6 +32,9 @@ pub const SPAN_S: i64 = DAY_S;
 
 /// The panel's height: twelve 20 px lines and its padding, as the web view sizes `Length(12)`.
 const HEIGHT: f32 = 12. * 20. + 2. * 6.;
+
+/// The width of the span field, about five characters of the controls' text.
+const SPAN_FIELD: f32 = 44.;
 
 /// How long the timeline must rest before usage is read for it.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -154,25 +160,33 @@ impl Dashboard {
             )
     }
 
-    /// What the chart shows: its span, and its end when it does not follow now.
+    /// What the chart shows, and its end when it does not follow now.
     fn describe(&self) -> String {
-        let span = horizon(self.timeline.span_s.unwrap_or(SPAN_S));
         let to = self
             .timeline
             .end
             .map_or_else(String::new, |end| format!(" · to {}", clock(end)));
-        format!("stacked by user · queue in tasks · {span}{to}")
+        format!("stacked by user · queue in tasks{to}")
     }
 
-    /// A chip back to now once the timeline is panned away, then pause, the speeds and back to live
-    /// while a replay runs.
+    /// The span field, then a chip back to now once the timeline is panned away, then pause, the
+    /// speeds and back to live while a replay runs.
     fn chart_controls(&self, colors: &Colors, cx: &mut Context<Self>) -> Div {
+        let span = self.span.focus_handle(cx);
+        let field = control("span", false, colors)
+            .w(px(SPAN_FIELD))
+            .px(px(6.))
+            .overflow_hidden()
+            .debug_selector(|| "span".to_owned())
+            .on_click(move |_, window, cx| window.focus(&span, cx))
+            .child(self.span.clone());
         let group = div()
             .flex()
             .gap(px(4.))
             .ml(px(14.))
             .font_family(colors.mono.clone())
-            .font_weight(FontWeight::MEDIUM);
+            .font_weight(FontWeight::MEDIUM)
+            .child(field);
         let now = self.timeline.end.is_some().then(|| {
             chip("now", false, colors).on_click(cx.listener(|this, _, _, cx| {
                 let timeline = Timeline {
@@ -224,9 +238,35 @@ impl Dashboard {
             return;
         }
         self.timeline = timeline;
+        self.show_span(cx);
         self.refresh();
         self.read_usage(SETTLE, cx);
         cx.notify();
+    }
+
+    /// Writes the chart's span in the span field.
+    fn show_span(&self, cx: &mut Context<Self>) {
+        let span = typed_span(self.timeline.span_s.unwrap_or(SPAN_S));
+        self.span.update(cx, |field, cx| field.set_text(span, cx));
+    }
+
+    /// Shows the span typed in `field` once it is committed, within the spans the timeline takes. Text
+    /// that names no span gives way to the span shown.
+    pub(super) fn edit_span(&mut self, field: &Entity<Field>, edit: Edit, cx: &mut Context<Self>) {
+        if edit == Edit::Changed {
+            return;
+        }
+        let typed = read_span(field.read(cx).text()).filter(|_| edit == Edit::Committed);
+        match typed {
+            Some(span) => {
+                let timeline = Timeline {
+                    span_s: Some(span.clamp(SPANS_S.0, SPANS_S.1)),
+                    ..self.timeline
+                };
+                self.move_timeline(timeline, cx);
+            }
+            None => self.show_span(cx),
+        }
     }
 
     /// The stretch the chart shows, once usage has been read.
@@ -678,6 +718,51 @@ mod tests {
             assert!(this.drag.is_none());
             assert!(this.replay.is_none(), "a drag does not replay");
         });
+    }
+
+    /// What the span field holds.
+    fn span_text(view: &gpui::Entity<Dashboard>, cx: &mut gpui::VisualTestContext) -> String {
+        view.read_with(cx, |this, cx| this.span.read(cx).text().to_owned())
+    }
+
+    #[gpui::test]
+    fn a_span_typed_and_entered_sets_the_chart_and_other_text_gives_way(cx: &mut TestAppContext) {
+        let (view, cx, _) = chart_window(cx);
+        assert_eq!(span_text(&view, cx), "1d");
+        let field = cx.debug_bounds("span").expect("a span field");
+        cx.simulate_click(field.center(), Modifiers::none());
+        cx.simulate_keystrokes("end backspace backspace");
+        cx.simulate_input("6h");
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |this, _| assert_eq!(this.timeline.span_s, Some(21_600)));
+        assert_eq!(span_text(&view, cx), "6h");
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            span_text(&view, cx),
+            "6h",
+            "no span is named, so the shown one stays"
+        );
+        cx.simulate_input("9");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(span_text(&view, cx), "6h");
+        cx.simulate_click(field.center(), Modifiers::none());
+        cx.simulate_keystrokes("end backspace backspace");
+        cx.simulate_input("900d");
+        let chart = cx.debug_bounds("history").expect("a chart");
+        cx.simulate_click(chart.center(), Modifiers::none());
+        assert_eq!(
+            span_text(&view, cx),
+            "90d",
+            "a click away commits, within the longest span"
+        );
+    }
+
+    #[gpui::test]
+    fn zooming_writes_the_span_in_its_field(cx: &mut TestAppContext) {
+        let (view, cx, chart) = chart_window(cx);
+        cx.simulate_event(wheel(chart.center(), 5., Modifiers::shift()));
+        assert_eq!(span_text(&view, cx), "19h");
     }
 
     #[gpui::test]

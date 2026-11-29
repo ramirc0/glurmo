@@ -20,15 +20,17 @@ use glurmo_model::theme::Theme;
 use glurmo_model::tiles::Spot;
 use glurmo_model::tiles::{Board, owner_at};
 use glurmo_model::tip::Tip;
+use glurmo_model::units::typed_span;
 use glurmo_model::usage::Usage;
 use glurmo_model::{Cluster, Delta, Login, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
-    App, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, MouseMoveEvent, Pixels, Point, ScrollHandle, ScrollStrategy, SharedString, Size,
-    Stateful, Task, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
+    Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
+    MouseMoveEvent, Pixels, Point, ScrollHandle, ScrollStrategy, SharedString, Size, Stateful,
+    Task, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::colors::Colors;
+use crate::field::{Edit, Field};
 use crate::jobs::{Listing, Picks};
 use crate::scene::Scene;
 use crate::tiles::Ink;
@@ -87,10 +89,12 @@ pub struct Dashboard {
     /// The tooltip of what the pointer is on in the tiles.
     tip: Option<Pointed>,
     picks: Picks,
-    /// The page, which takes the replay keys while the search field does not hold focus.
+    /// The page, which takes the replay keys while no field holds focus.
     page: FocusHandle,
     /// The job list's search field.
-    search: FocusHandle,
+    search: Entity<Field>,
+    /// The history chart's span, as typed.
+    span: Entity<Field>,
     listing: Listing,
     list: UniformListScrollHandle,
     /// The job list's columns, which scroll sideways when the panel is too narrow for them.
@@ -111,7 +115,21 @@ pub struct Dashboard {
 
 impl Dashboard {
     /// A view of the server at `server` with no cluster yet.
-    pub fn new(server: String, cx: &App) -> Self {
+    pub fn new(server: String, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| Field::new("user, job, name, node…", cx));
+        cx.subscribe(&search, |this, field, edit, cx| {
+            this.edit_search(&field, *edit, cx);
+        })
+        .detach();
+        let span = cx.new(|cx| {
+            let mut field = Field::new("span", cx);
+            field.set_text(typed_span(history::SPAN_S), cx);
+            field
+        });
+        cx.subscribe(&span, |this, field, edit, cx| {
+            this.edit_span(&field, *edit, cx);
+        })
+        .detach();
         Self {
             server,
             name: String::new(),
@@ -129,7 +147,8 @@ impl Dashboard {
             tip: None,
             picks: Picks::default(),
             page: cx.focus_handle(),
-            search: cx.focus_handle(),
+            search,
+            span,
             listing: Listing::default(),
             list: UniformListScrollHandle::new(),
             table: ScrollHandle::new(),
@@ -382,12 +401,31 @@ impl Dashboard {
             .child(board)
     }
 
-    /// While a replay runs, Escape goes back to live, 0 pauses, and 1 to 5 pick a speed. The search
-    /// field keeps the keys it takes.
-    fn press(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Narrows the job list to what `field` holds as it changes. Escape clears it.
+    fn edit_search(&mut self, field: &Entity<Field>, edit: Edit, cx: &mut Context<Self>) {
+        match edit {
+            Edit::Changed => field.read(cx).text().clone_into(&mut self.picks.text),
+            Edit::Cancelled => {
+                field.update(cx, |field, cx| field.set_text(String::new(), cx));
+                self.picks.text.clear();
+            }
+            Edit::Committed => return,
+        }
+        self.relist();
+        cx.notify();
+    }
+
+    /// While a replay runs and no field holds focus, Escape goes back to live, 0 pauses, and 1 to 5
+    /// pick a speed.
+    fn press(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if self.replay.is_none() || modifiers.control || modifiers.alt || modifiers.platform {
+        if self.replay.is_none()
+            || !self.page.is_focused(window)
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+        {
             return;
         }
         match keystroke.key.as_str() {
@@ -445,10 +483,6 @@ impl Render for Dashboard {
         }
         page.track_focus(&self.page)
             .on_key_down(cx.listener(Self::press))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| window.focus(&this.page, cx)),
-            )
             .bg(colors.base)
             .text_color(colors.text)
             .font_family(colors.sans.clone())

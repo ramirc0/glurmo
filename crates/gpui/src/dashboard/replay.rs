@@ -232,6 +232,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn keys_typed_in_the_search_leave_the_replay_alone(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        view.update(cx, |this, cx| this.seek(1_794_696_400.0, cx));
+        cx.run_until_parked();
+        let search = cx.debug_bounds("search").expect("a search field");
+        cx.simulate_click(search.center(), Modifiers::none());
+        cx.simulate_input("3");
+        assert_eq!(playhead(&view, cx).speed, None, "still paused");
+        view.read_with(cx, |this, _| assert_eq!(this.picks.text, "3"));
+        cx.simulate_keystrokes("escape");
+        assert!(
+            view.read_with(cx, |this, _| this.replay.is_some()),
+            "escape left the search, not the replay"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |this, _| this.replay.is_none()));
+    }
+
+    #[gpui::test]
     fn the_stream_goes_aside_while_a_replay_has_the_screen(cx: &mut TestAppContext) {
         let (view, cx) = busy_window(cx);
         let ending = fixtures::ending();

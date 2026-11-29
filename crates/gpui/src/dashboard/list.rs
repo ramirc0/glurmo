@@ -6,7 +6,7 @@ use std::ops::Range;
 use glurmo_model::highlight::Highlight;
 use glurmo_model::jobs::Phase;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, KeyDownEvent, Stateful, Window, div, font,
+    AnyElement, Context, Div, Focusable, FontWeight, IntoElement, Stateful, Window, div, font,
     prelude::*, px, uniform_list,
 };
 
@@ -51,7 +51,7 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let table = self.table(colors, window);
-        let title = self.title(colors, window, cx);
+        let title = self.title(colors, cx);
         let headings =
             table
                 .headings(self.picks.order, colors)
@@ -136,7 +136,7 @@ impl Dashboard {
 
     /// The panel's title with the task counts, then its controls, which wrap onto a second line in a
     /// narrow panel.
-    fn title(&self, colors: &Colors, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn title(&self, colors: &Colors, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_wrap()
@@ -159,12 +159,12 @@ impl Dashboard {
                     .text_color(colors.muted)
                     .child(self.listing.counts()),
             )
-            .children(self.controls(colors, window, cx))
+            .children(self.controls(colors, cx))
     }
 
     /// The search field, then chips that pick a phase, then ones that keep the user's jobs and jobs
     /// with GPUs. The user's chip shows only once a login is named.
-    fn controls(&self, colors: &Colors, window: &Window, cx: &mut Context<Self>) -> [Div; 3] {
+    fn controls(&self, colors: &Colors, cx: &mut Context<Self>) -> [Div; 3] {
         let group = || {
             div()
                 .flex()
@@ -182,29 +182,14 @@ impl Dashboard {
                 },
             ))
         };
-        let focused = self.search.is_focused(window);
-        let text = &self.picks.text;
+        let search = self.search.focus_handle(cx);
         let field: Stateful<Div> = control("search", false, colors)
             .w(px(SEARCH))
             .px(px(8.))
             .overflow_hidden()
-            .cursor_text()
-            .track_focus(&self.search)
             .debug_selector(|| "search".to_owned())
-            .on_click(cx.listener(|this, _, window, cx| window.focus(&this.search, cx)))
-            .on_key_down(cx.listener(Self::type_in_search))
-            .map(|field| {
-                if text.is_empty() && !focused {
-                    field
-                        .text_color(colors.muted)
-                        .child("user, job, name, node…")
-                } else {
-                    field.child(text.clone())
-                }
-            })
-            .when(focused, |field| {
-                field.child(div().flex_none().w(px(1.)).h(px(12.)).bg(colors.text))
-            });
+            .on_click(move |_, window, cx| window.focus(&search, cx))
+            .child(self.search.clone());
         [
             group().child(field),
             group()
@@ -229,36 +214,6 @@ impl Dashboard {
                     },
                 ))),
         ]
-    }
-
-    /// Types `event`'s key into the search, which filters the list at once. Backspace takes off the
-    /// last character, and Escape clears the search and leaves it.
-    fn type_in_search(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        match keystroke.key.as_str() {
-            "escape" => {
-                self.picks.text.clear();
-                window.blur(cx);
-            }
-            "backspace" => {
-                self.picks.text.pop();
-            }
-            _ => match &keystroke.key_char {
-                Some(typed) if !(modifiers.control || modifiers.alt || modifiers.platform) => {
-                    self.picks.text.push_str(typed);
-                }
-                _ => return,
-            },
-        }
-        self.relist();
-        cx.stop_propagation();
-        cx.notify();
     }
 
     /// The line at `index`. A row lights its jobs' cores while hovered, and a group's opens or

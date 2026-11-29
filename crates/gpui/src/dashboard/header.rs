@@ -179,21 +179,25 @@ fn held(tally: Tally, fill: Rgba, colors: &Colors) -> Div {
 #[cfg(test)]
 mod tests {
     use glurmo_model::UnixTime;
+    use gpui::AppContext as _;
 
     use crate::fixtures;
 
     #[test]
     fn a_lost_server_counts_from_its_first_break() {
-        let mut view = gpui::TestAppContext::single().update(|cx| fixtures::dashboard(cx));
-        let then = view.now;
-        view.lost("connection refused".to_owned());
-        view.tick(UnixTime(then.0 + 90));
-        view.lost("connection reset\nby peer".to_owned());
-        assert_eq!(
-            view.trouble().as_deref(),
-            Some("server unreachable for 1m: connection reset")
-        );
-        view.connected();
-        assert_eq!(view.trouble(), None);
+        let mut cx = gpui::TestAppContext::single();
+        let view = cx.update(|cx| cx.new(fixtures::dashboard));
+        view.update(&mut cx, |view, _| {
+            let then = view.now;
+            view.lost("connection refused".to_owned());
+            view.tick(UnixTime(then.0 + 90));
+            view.lost("connection reset\nby peer".to_owned());
+            assert_eq!(
+                view.trouble().as_deref(),
+                Some("server unreachable for 1m: connection reset")
+            );
+            view.connected();
+            assert_eq!(view.trouble(), None);
+        });
     }
 }

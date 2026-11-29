@@ -4,7 +4,7 @@
 use glurmo_model::theme::Theme;
 use glurmo_model::usage::{Step, Usage};
 use glurmo_model::{AttemptKey, Delta, Event, Snapshot, UnixTime};
-use gpui::App;
+use gpui::{App, Context};
 use http_client::{AsyncBody, FakeHttpClient, Response};
 use serde::Deserialize;
 
@@ -45,7 +45,8 @@ pub fn usage() -> Usage {
 }
 
 /// A view of the busy fixture in miami, following the stream, with a day of usage.
-pub fn dashboard(cx: &App) -> Dashboard {
+pub fn dashboard(cx: &mut Context<Dashboard>) -> Dashboard {
+    crate::field::bind_keys(cx);
     let mut view = Dashboard::new(String::new(), cx);
     view.take_theme(miami());
     view.take_news(vec![News::Snapshot(Box::new(busy()))]);

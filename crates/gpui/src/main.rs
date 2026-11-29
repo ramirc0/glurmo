@@ -5,6 +5,7 @@ mod clock;
 mod colors;
 mod dashboard;
 mod feed;
+mod field;
 #[cfg(test)]
 mod fixtures;
 mod jobs;
@@ -49,6 +50,7 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
         .with_http_client(http)
         .run(move |cx: &mut App| {
             add_fonts(cx);
+            field::bind_keys(cx);
             let bounds = Bounds::centered(None, size(px(1600.), px(1000.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -283,7 +285,7 @@ mod tests {
         cx.update(add_fonts);
         let window = cx
             .open_window(size(px(1600.), px(1000.)), |_, cx| {
-                cx.new(|cx| fixtures::dashboard(cx))
+                cx.new(fixtures::dashboard)
             })
             .unwrap();
         cx.run_until_parked();
