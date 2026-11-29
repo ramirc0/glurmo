@@ -83,22 +83,24 @@ pub fn span(seconds: i64) -> String {
     }
 }
 
-/// Writes a span as a person would type it: in whole days when it is a whole number of them, and
-/// else in whole hours. [`read_span`] reads it back.
+/// Writes a span as a person would type it, to the nearest whole unit: in hours under two days, and
+/// else in days. A whole number of days reads in days. [`read_span`] reads it back.
 ///
 /// # Examples
 ///
 /// ```
 /// use glurmo_model::units::typed_span;
 ///
-/// assert_eq!(typed_span(2 * 86_400), "2d");
+/// assert_eq!(typed_span(86_400), "1d");
 /// assert_eq!(typed_span(36 * 3_600), "36h");
+/// assert_eq!(typed_span(126 * 3_600), "5d");
 /// ```
 pub fn typed_span(seconds: i64) -> String {
-    if seconds % 86_400 == 0 {
-        format!("{}d", seconds / 86_400)
+    let nearest = |unit: i64| (seconds + unit / 2) / unit;
+    if seconds % 86_400 == 0 || seconds >= 2 * 86_400 {
+        format!("{}d", nearest(86_400))
     } else {
-        format!("{}h", seconds / 3_600)
+        format!("{}h", nearest(3_600))
     }
 }
 
@@ -224,6 +226,19 @@ mod tests {
         assert_eq!(read_span("90d").map(typed_span).as_deref(), Some("90d"));
         assert_eq!(read_span("36h").map(typed_span).as_deref(), Some("36h"));
         assert_eq!(read_span("48h").map(typed_span).as_deref(), Some("2d"));
+    }
+
+    #[test]
+    fn zoomed_spans_read_in_days_from_two_days() {
+        let hours = |hours: f64| {
+            #[expect(clippy::cast_possible_truncation, reason = "a test's few hours")]
+            let seconds = (hours * 3_600.0) as i64;
+            typed_span(seconds)
+        };
+        assert_eq!(hours(5.6), "6h");
+        assert_eq!(hours(47.4), "47h");
+        assert_eq!(hours(126.2), "5d");
+        assert_eq!(hours(847.0), "35d");
     }
 
     #[test]

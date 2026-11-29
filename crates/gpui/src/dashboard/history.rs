@@ -247,23 +247,31 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// Writes the chart's span in the span field.
-    pub(super) fn show_span(&self, cx: &mut Context<Self>) {
-        let span = typed_span(
+    /// The span the chart shows, as written in the span field.
+    fn typed_chart_span(&self) -> String {
+        typed_span(
             self.timeline
                 .span_s
                 .unwrap_or_else(|| self.history_span_s()),
-        );
+        )
+    }
+
+    /// Writes the chart's span in the span field.
+    pub(super) fn show_span(&self, cx: &mut Context<Self>) {
+        let span = self.typed_chart_span();
         self.span.update(cx, |field, cx| field.set_text(span, cx));
     }
 
     /// Shows the span typed in `field` once it is committed, within the spans the timeline takes. Text
-    /// that names no span gives way to the span shown.
+    /// that names no span gives way to the span shown. Text left as the field wrote it changes nothing,
+    /// since it rounds a zoomed span.
     pub(super) fn edit_span(&mut self, field: &Entity<Field>, edit: Edit, cx: &mut Context<Self>) {
         if edit == Edit::Changed {
             return;
         }
-        let typed = read_span(field.read(cx).text()).filter(|_| edit == Edit::Committed);
+        let text = field.read(cx).text();
+        let edited = edit == Edit::Committed && text != self.typed_chart_span();
+        let typed = read_span(text).filter(|_| edited);
         match typed {
             Some(span) => {
                 let timeline = Timeline {
@@ -764,7 +772,26 @@ mod tests {
     fn zooming_writes_the_span_in_its_field(cx: &mut TestAppContext) {
         let (view, cx, chart) = chart_window(cx);
         cx.simulate_event(wheel(chart.center(), 5., Modifiers::shift()));
-        assert_eq!(span_text(&view, cx), "19h");
+        assert_eq!(span_text(&view, cx), "20h", "to the nearest hour");
+    }
+
+    #[gpui::test]
+    fn a_long_zoom_reads_in_days_and_survives_an_unedited_commit(cx: &mut TestAppContext) {
+        let (view, cx, chart) = chart_window(cx);
+        for _ in 0..4 {
+            cx.simulate_event(wheel(chart.center(), -5., Modifiers::shift()));
+        }
+        let zoomed = view.read_with(cx, |this, _| this.timeline.span_s.expect("a zoom"));
+        assert!(
+            zoomed > 2 * 86_400 && zoomed % 86_400 != 0,
+            "days and a part: {zoomed} s"
+        );
+        let typed = span_text(&view, cx);
+        assert!(typed.ends_with('d'), "{typed}");
+        let field = cx.debug_bounds("span").expect("a span field");
+        cx.simulate_click(field.center(), Modifiers::none());
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |this, _| assert_eq!(this.timeline.span_s, Some(zoomed)));
     }
 
     #[gpui::test]
