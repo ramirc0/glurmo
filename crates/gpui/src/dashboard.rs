@@ -18,7 +18,7 @@ use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::{Grouping, Layout};
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::SPEEDS;
-use glurmo_model::summary::node_groups;
+use glurmo_model::summary::{Ticker, node_groups};
 use glurmo_model::theme::Theme;
 #[cfg(test)]
 use glurmo_model::tiles::Spot;
@@ -87,6 +87,8 @@ pub struct Dashboard {
     name: String,
     cluster: Cluster,
     occupancy: Occupancies,
+    /// The starts and ends in the cluster shown.
+    ticker: Ticker,
     link: Link,
     /// The time the header shows.
     now: UnixTime,
@@ -152,6 +154,7 @@ impl Dashboard {
             name: String::new(),
             cluster: Cluster::default(),
             occupancy: Occupancies::new(),
+            ticker: Ticker::default(),
             link: Link::Connecting,
             now: UnixTime::now(),
             theme: None,
@@ -263,11 +266,11 @@ impl Dashboard {
     }
 
     /// Applies what one read off the stream brought, then works out who holds which cores once. While
-    /// a replay has the screen, it goes to the live cluster set aside.
+    /// a replay has the screen, it goes to the live view set aside.
     pub fn take_news(&mut self, news: Vec<News>) {
-        let live = match &mut self.replay {
-            Some(replay) => &mut replay.aside,
-            None => &mut self.cluster,
+        let (live, ticker) = match &mut self.replay {
+            Some(replay) => (&mut replay.aside.cluster, &mut replay.aside.ticker),
+            None => (&mut self.cluster, &mut self.ticker),
         };
         for item in news {
             match item {
@@ -275,7 +278,10 @@ impl Dashboard {
                     self.name = snapshot.name;
                     *live = snapshot.cluster;
                 }
-                News::Delta(delta) => live.apply(&delta),
+                News::Delta(delta) => {
+                    ticker.record(live, &delta);
+                    live.apply(&delta);
+                }
             }
         }
         if self.replay.is_none() {

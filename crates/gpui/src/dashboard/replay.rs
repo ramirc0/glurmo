@@ -5,6 +5,7 @@
 use std::time::{Duration, Instant};
 
 use glurmo_model::replay::{Playhead, Reel};
+use glurmo_model::summary::Ticker;
 use glurmo_model::{Cluster, Delta, UnixTime};
 use gpui::{Context, Task};
 
@@ -20,8 +21,8 @@ pub struct Replay {
     pub playhead: Playhead,
     /// The changes ahead of the playhead, and the cells that just changed hands.
     pub reel: Reel,
-    /// The live cluster, kept current underneath.
-    pub aside: Cluster,
+    /// The live view, kept current underneath.
+    pub aside: Aside,
     /// When the last frame ran.
     last_frame: Option<Instant>,
     /// The cluster at the playhead or the next changes, on their way.
@@ -31,14 +32,28 @@ pub struct Replay {
     frames: Task<()>,
 }
 
+/// The live view a replay set aside.
+pub struct Aside {
+    /// The cluster.
+    pub cluster: Cluster,
+    /// Its starts and ends.
+    pub ticker: Ticker,
+}
+
 impl Dashboard {
     /// Shows the cluster at `at`, in seconds since the epoch, setting the live cluster aside the first
     /// time. A replay already playing keeps its speed.
     pub fn seek(&mut self, at: f64, cx: &mut Context<Self>) {
-        let (aside, speed) = match self.replay.take() {
-            Some(replay) => (replay.aside, replay.playhead.speed),
-            None => (self.cluster.clone(), None),
-        };
+        let (aside, speed) = self.replay.take().map_or_else(
+            || {
+                let aside = Aside {
+                    cluster: self.cluster.clone(),
+                    ticker: self.ticker.clone(),
+                };
+                (aside, None)
+            },
+            |replay| (replay.aside, replay.playhead.speed),
+        );
         let playhead = Playhead { at, speed };
         let url = format!("{}/api/past?at={}", self.server, playhead.time().0);
         let http = cx.http_client();
@@ -83,7 +98,8 @@ impl Dashboard {
     /// Goes back to the live cluster.
     pub fn live(&mut self, cx: &mut Context<Self>) {
         if let Some(replay) = self.replay.take() {
-            self.cluster = replay.aside;
+            self.cluster = replay.aside.cluster;
+            self.ticker = replay.aside.ticker;
             self.occupancy = self.cluster.occupancy();
             self.refresh();
             cx.notify();
@@ -99,6 +115,7 @@ impl Dashboard {
         replay.last_frame = None;
         replay.fetch = None;
         self.cluster = cluster;
+        self.ticker = Ticker::default();
         self.occupancy = self.cluster.occupancy();
         self.refresh();
         cx.notify();
@@ -127,7 +144,9 @@ impl Dashboard {
         }
         let moved = replay.playhead != before;
         if !due.is_empty() {
-            replay.reel.apply(&mut self.cluster, &due, None);
+            replay
+                .reel
+                .apply(&mut self.cluster, &due, Some(&mut self.ticker));
             self.occupancy = self.cluster.occupancy();
             self.refresh();
         } else if !replay.reel.effects.is_empty() {
@@ -248,6 +267,46 @@ mod tests {
         );
         cx.simulate_keystrokes("escape");
         assert!(view.read_with(cx, |this, _| this.replay.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_ticker_follows_the_cluster_on_screen(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        let ending = fixtures::ending();
+        let at = UnixTime(1_794_700_000);
+        let end = Delta {
+            seq: 2,
+            at,
+            events: vec![glurmo_model::Event::Ended {
+                key: ending,
+                at,
+                state: None,
+            }],
+        };
+        let ticks = |view: &Entity<Dashboard>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                let ticks = this.ticker.iter();
+                ticks
+                    .map(|tick| (tick.at, tick.started))
+                    .collect::<Vec<_>>()
+            })
+        };
+        view.update(cx, |this, _| this.take_news(vec![News::Delta(end.clone())]));
+        assert_eq!(ticks(&view, cx), [(at, false)]);
+        view.update(cx, |this, cx| this.seek(1_794_696_400.0, cx));
+        cx.run_until_parked();
+        assert_eq!(ticks(&view, cx), [], "the past starts with no ticks");
+        view.update(cx, |this, _| {
+            this.take_news(vec![News::Delta(Delta { seq: 3, ..end })]);
+        });
+        assert_eq!(ticks(&view, cx), [], "live ticks go aside");
+        cx.simulate_keystrokes("3");
+        pass(Duration::from_secs(1), cx);
+        let replayed = ticks(&view, cx);
+        assert_eq!(replayed.len(), 1, "the past ended a job: {replayed:?}");
+        assert!(!replayed[0].1);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(ticks(&view, cx), [(at, false)], "live again");
     }
 
     #[gpui::test]
