@@ -255,7 +255,19 @@ impl Listing {
             };
             Some(text + marks)
         });
-        Table { widths, wide }
+        let room = |index: usize| if index > 0 { SPACE } else { px(0.) };
+        let fixed = widths
+            .iter()
+            .enumerate()
+            .filter_map(|(index, width)| Some((*width)? + room(index)))
+            .fold(px(0.), |total, width| total + width);
+        #[expect(clippy::cast_precision_loss, reason = "a few characters")]
+        let place = ch * COLUMNS[WHERE].title.chars().count() as f32;
+        Table {
+            widths,
+            wide,
+            width: fixed + SPACE + place,
+        }
     }
 }
 
@@ -271,6 +283,9 @@ fn rows(lines: &[Line]) -> impl Iterator<Item = &Row> {
 pub struct Table {
     widths: [Option<Pixels>; 11],
     wide: bool,
+    /// The narrowest the rows go before the list scrolls sideways: every column but the last, and
+    /// the last as wide as its heading.
+    pub width: Pixels,
 }
 
 impl Table {

@@ -86,6 +86,8 @@ pub struct Dashboard {
     search: FocusHandle,
     listing: Listing,
     list: UniformListScrollHandle,
+    /// The job list's columns, which scroll sideways when the panel is too narrow for them.
+    table: ScrollHandle,
     /// Usage over the last day, or why it could not be read.
     usage: Result<Usage, String>,
     /// Where the pointer is across the history chart.
@@ -113,6 +115,7 @@ impl Dashboard {
             search: cx.focus_handle(),
             listing: Listing::default(),
             list: UniformListScrollHandle::new(),
+            table: ScrollHandle::new(),
             usage: Ok(Usage::default()),
             history_pointer: None,
         }
@@ -521,6 +524,23 @@ mod tests {
         view.read_with(cx, |this, _| {
             assert_eq!(this.listing.lines.len(), 2, "wren has two jobs");
         });
+    }
+
+    #[gpui::test]
+    fn a_narrow_window_wraps_the_controls_and_scrolls_the_table_sideways(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| fixtures::dashboard(cx));
+        let fits = |cx: &mut gpui::VisualTestContext, width: f32, height: f32| {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.update(Window::simulate_next_frame);
+            cx.run_until_parked();
+            let gpu = cx.debug_bounds("gpu").expect("a gpu chip");
+            let panel = view.read_with(cx, |this, _| this.table.bounds());
+            let scrolls = view.read_with(cx, |this, _| this.table.max_offset().x > px(0.));
+            (gpu.right() <= panel.right(), scrolls)
+        };
+        assert_eq!(fits(cx, 958., 583.), (true, true));
+        assert_eq!(fits(cx, 1600., 1000.), (true, false));
     }
 
     #[gpui::test]

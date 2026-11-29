@@ -51,7 +51,7 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let table = self.table(colors, window);
-        let controls = self.controls(colors, window, cx);
+        let title = self.title(colors, window, cx);
         let headings =
             table
                 .headings(self.picks.order, colors)
@@ -95,50 +95,71 @@ impl Dashboard {
             .rounded(px(8.))
             .bg(colors.surface)
             .line_height(ROW)
+            .child(title)
             .child(
                 div()
+                    .id("table")
                     .flex()
-                    .flex_none()
-                    .items_center()
-                    .mb(px(4.))
-                    .text_size(px(11.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(colors.subtle)
-                            .child("JOBS"),
-                    )
-                    .child(
-                        div()
-                            .ml(px(10.))
-                            .font_family(colors.mono.clone())
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.muted)
-                            .child(self.listing.counts()),
-                    )
-                    .children(controls),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .font_family(colors.mono.clone())
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .italic()
-                    .text_color(colors.muted)
-                    .children(headings),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .font_family(colors.mono.clone())
-                    .text_size(px(TEXT))
-                    .child(list),
+                    .overflow_x_scroll()
+                    .track_scroll(&self.table)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(table.width)
+                            .font_family(colors.mono.clone())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .italic()
+                                    .text_color(colors.muted)
+                                    .children(headings),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .text_size(px(TEXT))
+                                    .child(list),
+                            ),
+                    ),
             )
+    }
+
+    /// The panel's title with the task counts, then its controls, which wrap onto a second line in a
+    /// narrow panel.
+    fn title(&self, colors: &Colors, window: &Window, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .gap_y(px(4.))
+            .mb(px(4.))
+            .text_size(px(11.))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(colors.subtle)
+                    .child("JOBS"),
+            )
+            .child(
+                div()
+                    .ml(px(10.))
+                    .font_family(colors.mono.clone())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.muted)
+                    .child(self.listing.counts()),
+            )
+            .children(self.controls(colors, window, cx))
     }
 
     /// The search field, then chips that pick a phase, then ones that keep the user's jobs and jobs
