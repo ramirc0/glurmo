@@ -11,6 +11,7 @@ readme = "README.md"
 authors = ["Christian Ramirez <christian.ramirez1@umassmed.edu>"]
 
 [dependencies]
+glurmo-config.workspace = true
 glurmo-model.workspace = true
 slurm-client = "0.2.0"
 anyhow.workspace = true
@@ -57,6 +58,7 @@ license = "GPL-2.0-or-later"
 repository = "https://github.com/ramirc0/glurmo"
 
 [workspace.dependencies]
+glurmo-config = { path = "crates/config" }
 glurmo-model = { path = "crates/model" }
 anyhow = "1.0.104"
 ron = "0.12.3"

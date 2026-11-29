@@ -1,0 +1,21 @@
+[package]
+name = "glurmo-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "glurmo's configuration directory and the RON files in it, which the server and the desktop view share"
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ron.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+glurmo-model.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

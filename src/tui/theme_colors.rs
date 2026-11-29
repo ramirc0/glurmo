@@ -76,7 +76,7 @@ pub fn rgb(color: &theme::Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::from_ron;
+    use glurmo_config::from_ron;
 
     fn rose_pine() -> ThemeColors {
         ThemeColors::of(&from_ron(include_str!("../../themes/rose-pine.ron")).unwrap())

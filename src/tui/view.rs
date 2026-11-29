@@ -367,10 +367,11 @@ pub(super) mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::config::{Tui, from_ron};
+    use crate::config::Tui;
     use crate::hub::Message;
     use crate::library::Library;
     use crate::tui::feed::{Link, Update};
+    use glurmo_config::from_ron;
     use glurmo_model::jobs::{Order, Search, job_groups};
     use glurmo_model::usage::Step;
     use glurmo_model::usage::Usage;

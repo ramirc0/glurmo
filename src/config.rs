@@ -5,8 +5,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ron::extensions::Extensions;
-use serde::{Deserialize, Serialize};
+use glurmo_config::from_ron;
+use serde::Deserialize;
 
 use crate::slurm::{Backend, Intervals};
 use glurmo_model::theme::DEFAULT_THEME;
@@ -166,7 +166,7 @@ impl Config {
         let path = if let Some(path) = path {
             path.to_owned()
         } else {
-            let path = crate::xdg::config_home()?.join("glurmo/config.ron");
+            let path = glurmo_config::dir()?.join("config.ron");
             if !path.exists() {
                 return Ok(Self::default());
             }
@@ -184,27 +184,6 @@ impl Config {
         }
         Ok(config)
     }
-}
-
-/// Parses RON with `implicit_some` on, so files can skip `Some(...)`.
-///
-/// # Errors
-///
-/// Fails when `text` does not parse as `T`.
-pub fn from_ron<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T> {
-    Ok(ron::Options::default()
-        .with_default_extension(Extensions::IMPLICIT_SOME)
-        .from_str(text)?)
-}
-
-/// Writes `value` as pretty RON with struct names, the way the config files look.
-///
-/// # Errors
-///
-/// Fails when `value` cannot be written as RON.
-pub fn to_ron<T: Serialize>(value: &T) -> Result<String> {
-    let pretty = ron::ser::PrettyConfig::new().struct_names(true);
-    Ok(ron::ser::to_string_pretty(value, pretty)?)
 }
 
 /// A key glurmo no longer reads. Any value parses, so an older config still loads.

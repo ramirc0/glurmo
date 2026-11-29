@@ -17,7 +17,6 @@ mod shutdown;
 mod slurm;
 mod store;
 mod tui;
-mod xdg;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -265,7 +264,7 @@ async fn sample_and_serve(config: &Config, replay: Option<&Path>, speed: u32) ->
         (slurm, store, None)
     };
     let hub = Hub::new(slurm.site().clone());
-    let dir = xdg::config_home()?.join("glurmo");
+    let dir = glurmo_config::dir()?;
     let (library, _) = watch::channel(Library::load(&dir));
     let router = server::router(hub.clone(), store.history(), library.subscribe());
     tracing::info!(
@@ -307,12 +306,12 @@ fn open_store(storage: &Storage, cluster: &str) -> Result<Store> {
     }
     let path = match &storage.path {
         Some(path) => path.clone(),
-        None => xdg::state_home()?
+        None => glurmo_config::xdg::state_home()?
             .join("glurmo")
             .join(format!("{cluster}.sqlite")),
     };
     let name = path.file_name().context("the store path names no file")?;
-    settings.backup = xdg::data_home()?.join("glurmo").join(name);
+    settings.backup = glurmo_config::xdg::data_home()?.join("glurmo").join(name);
     Store::open(&path, settings)
 }
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::config::{Config, from_ron};
+use crate::config::Config;
 use crate::hub::Hub;
 use crate::sampler::Sampler;
 use crate::slurm::recording::{Exchange, Replay};
@@ -11,6 +11,7 @@ use crate::slurm::{Slurm, Source};
 use crate::store::connection::Connection;
 use crate::store::timescale::{self, Timescale};
 use crate::store::{History, Settings, Store};
+use glurmo_config::from_ron;
 
 /// The variable that names a TimescaleDB server for tests, as a key-value connection string.
 const TIMESCALE: &str = "GLURMO_TEST_TIMESCALE";

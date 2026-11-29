@@ -1135,7 +1135,7 @@ mod tests {
     async fn no_lookup_budget_queues_no_lookups() {
         let slurm = busy_quarter_hour().await;
         let config =
-            crate::config::from_ron(r#"(sample: (lookups: 0), gpu_models: {"gpu": "V100"})"#)
+            glurmo_config::from_ron(r#"(sample: (lookups: 0), gpu_models: {"gpu": "V100"})"#)
                 .unwrap();
         let hub = Hub::new(slurm.site().clone());
         let mut sampler = Sampler::new(slurm, &config, None, hub);

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::config::from_ron;
+use glurmo_config::from_ron;
 use glurmo_model::layout::Layout;
 use glurmo_model::palette::Palette;
 use glurmo_model::theme::Theme;
@@ -115,7 +115,7 @@ impl Library {
     pub fn stamp(dir: &Path) -> Stamp {
         let mut stamp: Stamp = ["themes", "palettes", "layouts"]
             .iter()
-            .flat_map(|kind| ron_files(&dir.join(kind)))
+            .flat_map(|kind| glurmo_config::ron_files(&dir.join(kind)))
             .map(|path| {
                 let meta = fs::metadata(&path).ok();
                 let modified = meta.as_ref().and_then(|meta| meta.modified().ok());
@@ -146,37 +146,17 @@ pub async fn keep_current(dir: &Path, library: &tokio::sync::watch::Sender<Libra
 fn shelve<T: DeserializeOwned>(builtins: &[(&str, &str)], dir: &Path) -> BTreeMap<String, T> {
     let builtins = builtins
         .iter()
-        .map(|&(name, text)| (name.to_owned(), Ok(text.to_owned()), name.to_owned()));
-    let files = ron_files(dir).into_iter().map(|path| {
-        let name = path
-            .file_stem()
-            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-        (name, fs::read_to_string(&path), path.display().to_string())
-    });
+        .map(|&(name, text)| (name.to_owned(), name.into(), from_ron(text)));
     let mut shelf = BTreeMap::new();
-    for (name, text, source) in builtins.chain(files) {
-        match text
-            .map_err(anyhow::Error::from)
-            .and_then(|text| from_ron(&text))
-        {
+    for (name, source, value) in builtins.chain(glurmo_config::read_files(dir)) {
+        match value {
             Ok(value) => {
                 shelf.insert(name, value);
             }
-            Err(error) => tracing::warn!("{source} skipped: {error:#}"),
+            Err(error) => tracing::warn!("{} skipped: {error:#}", source.display()),
         }
     }
     shelf
-}
-
-/// The `*.ron` files in `dir`, or none when it does not exist.
-fn ron_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|extension| extension == "ron"))
-        .collect()
 }
 
 #[cfg(test)]

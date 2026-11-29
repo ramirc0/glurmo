@@ -10,6 +10,14 @@ use anyhow::{Context, Result};
 /// # Errors
 ///
 /// Fails when neither variable is set.
+///
+/// # Examples
+///
+/// ```
+/// if let Ok(dir) = glurmo_config::xdg::state_home() {
+///     assert!(dir.is_absolute());
+/// }
+/// ```
 pub fn state_home() -> Result<PathBuf> {
     base("XDG_STATE_HOME", ".local/state")
 }
@@ -19,6 +27,14 @@ pub fn state_home() -> Result<PathBuf> {
 /// # Errors
 ///
 /// Fails when neither variable is set.
+///
+/// # Examples
+///
+/// ```
+/// if let Ok(dir) = glurmo_config::xdg::data_home() {
+///     assert!(dir.is_absolute());
+/// }
+/// ```
 pub fn data_home() -> Result<PathBuf> {
     base("XDG_DATA_HOME", ".local/share")
 }
@@ -28,6 +44,14 @@ pub fn data_home() -> Result<PathBuf> {
 /// # Errors
 ///
 /// Fails when neither variable is set.
+///
+/// # Examples
+///
+/// ```
+/// if let Ok(dir) = glurmo_config::xdg::config_home() {
+///     assert!(dir.is_absolute());
+/// }
+/// ```
 pub fn config_home() -> Result<PathBuf> {
     base("XDG_CONFIG_HOME", ".config")
 }

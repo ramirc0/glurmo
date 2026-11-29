@@ -58,7 +58,7 @@ async fn view(config: &Config, server: Option<&str>, me: Option<Login>) -> Resul
         Some(server) => Feed::remote(server)?,
         None => Feed::embedded(config).await?,
     };
-    let dir = crate::xdg::config_home()?.join("glurmo");
+    let dir = glurmo_config::dir()?;
     let me = me.unwrap_or_else(|| {
         Login(
             std::env::var("USER")
@@ -87,7 +87,7 @@ async fn view(config: &Config, server: Option<&str>, me: Option<Login>) -> Resul
 
 /// Points stderr at the log, so messages do not land on the screen. Returns the old stderr.
 fn redirect_stderr() -> Result<std::os::fd::OwnedFd> {
-    let path = crate::xdg::state_home()?.join("glurmo/tui.log");
+    let path = glurmo_config::xdg::state_home()?.join("glurmo/tui.log");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

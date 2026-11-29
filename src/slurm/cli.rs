@@ -230,7 +230,7 @@ fn is_scrubbed(key: &str) -> bool {
 
 /// Where output that did not parse goes: `$XDG_STATE_HOME/glurmo`.
 fn unparsed_dir() -> Result<PathBuf> {
-    Ok(crate::xdg::state_home()?.join("glurmo"))
+    Ok(glurmo_config::xdg::state_home()?.join("glurmo"))
 }
 
 /// Appends an exchange to `unparsed.jsonl` in `dir`.

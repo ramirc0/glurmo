@@ -19,12 +19,12 @@ use tokio::sync::{mpsc, watch};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::config::to_ron;
 use crate::hub::{EventId, Hub, Message, Snapshot};
 use crate::library::Library;
 use crate::past::{self, Frame};
 use crate::sampler::Health;
 use crate::store::{By, History, UsageQuery};
+use glurmo_config::to_ron;
 use glurmo_model::layout::Layout;
 use glurmo_model::palette::Palette;
 use glurmo_model::theme::{DEFAULT_THEME, Theme};
@@ -714,7 +714,7 @@ mod tests {
         };
         let json = serde_json::to_string(&layout).unwrap();
         let ron = ron_of(&router, "layout", &json).await;
-        assert_eq!(crate::config::from_ron::<Layout>(&ron).unwrap(), layout);
+        assert_eq!(glurmo_config::from_ron::<Layout>(&ron).unwrap(), layout);
 
         let mut theme = Library::load(dir.path()).themes["rose-pine-dawn"].clone();
         theme.name = "Dawn, edited".into();
@@ -723,13 +723,13 @@ mod tests {
         let json = serde_json::to_string(&theme).unwrap();
         let ron = ron_of(&router, "theme", &json).await;
         assert!(ron.starts_with("Theme("), "{ron}");
-        assert_eq!(crate::config::from_ron::<Theme>(&ron).unwrap(), theme);
+        assert_eq!(glurmo_config::from_ron::<Theme>(&ron).unwrap(), theme);
 
         for (name, palette) in Library::load(dir.path()).palettes {
             let json = serde_json::to_string(&palette).unwrap();
             let ron = ron_of(&router, "palette", &json).await;
             assert!(ron.starts_with("Palette("), "{name}: {ron}");
-            assert_eq!(crate::config::from_ron::<Palette>(&ron).unwrap(), palette);
+            assert_eq!(glurmo_config::from_ron::<Palette>(&ron).unwrap(), palette);
         }
     }
 
@@ -740,7 +740,7 @@ mod tests {
         let (_, _, json) = get(&router, "/api/layouts/tui").await;
         let ron = ron_of(&router, "layout", &json).await;
         assert!(ron.starts_with("Layout("), "{ron}");
-        let parsed: Layout = crate::config::from_ron(&ron).unwrap();
+        let parsed: Layout = glurmo_config::from_ron(&ron).unwrap();
         assert_eq!(parsed, Library::load(dir.path()).layouts["tui"]);
     }
 }
