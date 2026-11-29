@@ -46,6 +46,7 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
         me,
         theme,
         palette,
+        read_only,
         at,
         speed,
     } = asked;
@@ -87,6 +88,9 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
                     if let Some(palette) = palette.clone() {
                         view.pick_palette(palette);
                     }
+                    if read_only {
+                        view.set_read_only(true, cx);
+                    }
                     if let Some(at) = at {
                         view.seek(at, cx);
                         view.play(speed, cx);
@@ -126,7 +130,7 @@ const DEFAULT_LAYOUT: &str = "web";
 
 /// How to run the view, as `--help` prints it.
 const USAGE: &str =
-    "usage: glurmo-gpui [--layout NAME] [--theme NAME] [--palette NAME] [--me LOGIN]
+    "usage: glurmo-gpui [--layout NAME] [--theme NAME] [--palette NAME] [--me LOGIN] [--read-only]
                    [--at TIME [--speed SPEED]] [SERVER]
 
 Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a window.
@@ -135,6 +139,7 @@ Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a wind
   --theme NAME    paints with the server's theme NAME, by default miami
   --palette NAME  colors users with the server's palette NAME, by default the theme's own
   --me LOGIN      names you in the users panel, your jobs and the job list's mine chip
+  --read-only     ignores hover and steps the highlight through users, for a wall display
   --at TIME       replays the cluster from TIME: seconds since 1970, 2026-11-14T22:50:00Z,
                   or 2026-11-14 17:50 in this system's time zone
   --speed SPEED   plays the replay at SPEED seconds of history per second, else paused
@@ -167,6 +172,8 @@ struct Run {
     theme: Option<String>,
     /// The name of the palette to color users with, if not the theme's own.
     palette: Option<String>,
+    /// Whether to start read-only, as a wall display.
+    read_only: bool,
     /// A moment to replay from, in seconds since the epoch.
     at: Option<f64>,
     /// How fast to replay it, or paused.
@@ -176,7 +183,7 @@ struct Run {
 /// What `arguments` ask for, or why they make no sense.
 fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
     let (mut server, mut layout, mut me, mut at, mut speed) = (None, None, None, None, None);
-    let (mut theme, mut palette) = (None, None);
+    let (mut theme, mut palette, mut read_only) = (None, None, false);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-h" | "--help" => return Ok(Asked::Help),
@@ -184,6 +191,7 @@ fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
             "--me" => me = Some(Login(arguments.next().ok_or("--me needs a login")?)),
             "--theme" => theme = Some(arguments.next().ok_or("--theme needs a name")?),
             "--palette" => palette = Some(arguments.next().ok_or("--palette needs a name")?),
+            "--read-only" => read_only = true,
             "--at" => {
                 let time = arguments.next().ok_or("--at needs a time")?;
                 at = Some(clock::read(&time).ok_or(format!("no time {time:?}"))?);
@@ -208,6 +216,7 @@ fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
         me,
         theme,
         palette,
+        read_only,
         at,
         speed,
     }))
@@ -254,6 +263,7 @@ mod tests {
                 me: me.map(|login| Login(login.to_owned())),
                 theme: None,
                 palette: None,
+                read_only: false,
                 at: None,
                 speed: None,
             }))
@@ -281,8 +291,17 @@ mod tests {
         };
         assert_eq!(run.theme.as_deref(), Some("rose-pine"));
         assert_eq!(run.palette.as_deref(), Some("mono"));
+        assert!(!run.read_only);
         let read = |line: &str| read(line.split_whitespace().map(str::to_owned));
         assert_eq!(read("--theme"), Err("--theme needs a name".to_owned()));
+    }
+
+    #[test]
+    fn the_command_line_makes_the_view_read_only() {
+        let Ok(Asked::Run(run)) = read(["--read-only".to_owned()].into_iter()) else {
+            panic!("a run");
+        };
+        assert!(run.read_only);
     }
 
     #[test]

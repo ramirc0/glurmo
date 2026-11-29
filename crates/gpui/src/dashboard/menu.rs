@@ -1,6 +1,6 @@
 //! The gear at the window's top right and the menu it opens. The menu picks the theme, the palette and
-//! the layout by name, beside the key that steps through each. A press outside the gear and the menu,
-//! or Escape, closes it.
+//! the layout by name, beside the key that steps through each, and makes the view read-only. A press
+//! outside the gear and the menu, or Escape, closes it.
 
 use glurmo_model::library::pick;
 use glurmo_model::theme::DEFAULT_THEME;
@@ -9,7 +9,7 @@ use gpui::{
     point, prelude::*, px,
 };
 
-use super::{Dashboard, GAP, LINE, PAD, kbd};
+use super::{Dashboard, GAP, LINE, PAD, chip, kbd};
 use crate::colors::Colors;
 
 /// The menu's width, as the web view's.
@@ -115,6 +115,21 @@ impl Dashboard {
             .shadow_lg()
             .line_height(px(LINE))
             .children(Picker::ALL.map(|picker| self.picker(picker, colors, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(colors.subtle)
+                    .child(div().w(px(48.)).child("view"))
+                    .child(
+                        chip("read-only", self.read_only.is_some(), colors)
+                            .font_family(colors.mono.clone())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_read_only(this.read_only.is_none(), cx);
+                            })),
+                    ),
+            )
     }
 
     /// `picker`'s line: its label, the name in effect, which opens the list of names, and its key.
@@ -284,6 +299,7 @@ fn gear(color: Rgba) -> Canvas<()> {
 
 #[cfg(test)]
 mod tests {
+    use glurmo_model::highlight::Highlight;
     use glurmo_model::theme::Theme;
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
 
@@ -318,6 +334,42 @@ mod tests {
         click("gear", cx);
         cx.simulate_keystrokes("escape");
         assert!(cx.debug_bounds("menu").is_none());
+    }
+
+    #[gpui::test]
+    fn read_only_ignores_hover_and_steps_the_highlight_through_users(cx: &mut TestAppContext) {
+        let (view, cx) = window(cx);
+        click("gear", cx);
+        click("read-only", cx);
+        let lit = |view: &Entity<Dashboard>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| this.highlight.clone())
+        };
+        let (core, _) = view.read_with(cx, |this, _| this.a_held_core());
+        cx.simulate_mouse_move(core, None, Modifiers::none());
+        assert_eq!(lit(&view, cx), None, "hover lights nothing");
+        assert!(view.read_with(cx, |this, _| this.tip.is_none()));
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(8));
+            cx.run_until_parked();
+            seen.push(lit(&view, cx));
+        }
+        let holders = view.read_with(cx, |this, _| {
+            let first = Highlight::next_holder(&this.cluster, &this.occupancy, None);
+            let second = Highlight::next_holder(&this.cluster, &this.occupancy, first.as_ref());
+            vec![first, second]
+        });
+        assert_eq!(seen, holders);
+        assert!(seen[0].is_some() && seen[0] != seen[1]);
+        click("read-only", cx);
+        assert_eq!(
+            lit(&view, cx),
+            None,
+            "turning it off clears the cycle's highlight"
+        );
+        cx.simulate_mouse_move(core, None, Modifiers::none());
+        assert!(lit(&view, cx).is_some(), "hover lights again");
     }
 
     #[gpui::test]

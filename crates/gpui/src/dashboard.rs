@@ -74,6 +74,9 @@ pub enum News {
 /// The space around and between panels.
 const GAP: Pixels = px(8.);
 
+/// How long a read-only view lights each user.
+const HIGHLIGHT_EVERY: Duration = Duration::from_secs(8);
+
 /// The size of the page's text.
 const TEXT: Pixels = px(13.);
 
@@ -100,6 +103,9 @@ pub struct Dashboard {
     palette_name: String,
     /// The gear's menu, while it is open.
     menu: Option<Menu>,
+    /// While the view is read-only, as on a wall display, the task that steps the highlight through
+    /// users. Hover lights nothing then.
+    read_only: Option<Task<()>>,
     /// The panel the pointer last moved over.
     pointed: Option<Path>,
     /// The panel that fills the window in place of the layout, if one does.
@@ -177,6 +183,7 @@ impl Dashboard {
             palettes: BTreeMap::new(),
             palette_name: String::new(),
             menu: None,
+            read_only: None,
             pointed: None,
             filled: None,
             library_read: None,
@@ -443,9 +450,38 @@ impl Dashboard {
         scene
     }
 
+    /// Makes the view read-only, as on a wall display, or not. Read-only, hover lights nothing and shows
+    /// no tooltip, and the highlight steps through the users who hold cores every 8 s.
+    pub fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.tip = None;
+        self.light(None, cx);
+        self.read_only = on.then(|| {
+            cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(HIGHLIGHT_EVERY).await;
+                    let stepped = view.update(cx, |this, cx| {
+                        let next = Highlight::next_holder(
+                            &this.cluster,
+                            &this.occupancy,
+                            this.highlight.as_ref(),
+                        );
+                        this.light(next, cx);
+                    });
+                    if stepped.is_err() {
+                        return;
+                    }
+                }
+            })
+        });
+        cx.notify();
+    }
+
     /// Lights what the pointer at `pointer` is on in the tiles, `board` being where the board's top
     /// left sits: the job that holds a core or GPU, else the node. Shows its tooltip.
     fn point(&mut self, pointer: Point<Pixels>, board: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.read_only.is_some() {
+            return;
+        }
         let panel = self.tiles.bounds();
         let found = self
             .scene
@@ -570,6 +606,9 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
         cx.listener(move |this, hovered: &bool, _, cx| {
+            if this.read_only.is_some() {
+                return;
+            }
             if *hovered {
                 this.light(Some(lit.clone()), cx);
             } else if this.highlight.as_ref() == Some(&lit) {
