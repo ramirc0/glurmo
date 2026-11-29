@@ -8,6 +8,7 @@ pub mod chart;
 pub mod highlight;
 pub mod jobs;
 pub mod layout;
+pub mod library;
 pub mod palette;
 pub mod replay;
 pub mod sse;

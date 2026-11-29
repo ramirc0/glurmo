@@ -11,6 +11,7 @@ use crate::tree::Path;
 use glurmo_model::chart::Timeline;
 use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::Layout;
+use glurmo_model::library::pick;
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::Playhead;
 use glurmo_model::summary::Ticker;
@@ -314,33 +315,10 @@ fn used_over(
     )
 }
 
-/// The entry named `name`, else `fallback`, else the first, with the name it goes by.
-pub fn pick<'a, T>(
-    entries: &'a BTreeMap<String, T>,
-    name: &str,
-    fallback: &str,
-) -> Option<(&'a String, &'a T)> {
-    entries
-        .get_key_value(name)
-        .or_else(|| entries.get_key_value(fallback))
-        .or_else(|| entries.iter().next())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use glurmo_model::NodeName;
-
-    #[test]
-    fn pick_names_the_entry_it_settles_on() {
-        let entries = BTreeMap::from([("dawn".to_owned(), 1), ("moon".to_owned(), 2)]);
-        let named =
-            |name: &str, fallback| pick(&entries, name, fallback).map(|(name, _)| name.as_str());
-        assert_eq!(named("moon", "dawn"), Some("moon"));
-        assert_eq!(named("noon", "moon"), Some("moon"));
-        assert_eq!(named("noon", "dusk"), Some("dawn"));
-        assert_eq!(pick(&BTreeMap::<String, u8>::new(), "noon", "dusk"), None);
-    }
 
     #[test]
     fn row_highlights_keep_only_the_copies_of_live_rows() {

@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use glurmo_model::highlight::Highlight;
+use glurmo_model::library::after;
 use glurmo_model::summary::holdings;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -108,8 +109,7 @@ fn App() -> impl IntoView {
                 .themes
                 .with_untracked(|themes| advance(state.theme_name, themes)),
             "p" if !editing => state.palettes.with_untracked(|palettes| {
-                let picked = state.palette_name.get_untracked();
-                let next = palettes.keys().find(|name| **name > picked);
+                let next = after(palettes, &state.palette_name.get_untracked());
                 state.palette_name.set(next.cloned().unwrap_or_default());
             }),
             "l" if !editing => {
@@ -171,11 +171,7 @@ fn typing(event: &web_sys::KeyboardEvent) -> bool {
 
 /// Sets `picked` to the name after it in `among`, in name order, wrapping around.
 fn advance<T>(picked: RwSignal<String>, among: &BTreeMap<String, T>) {
-    let current = picked.get_untracked();
-    let next = among
-        .keys()
-        .find(|name| **name > current)
-        .or_else(|| among.keys().next());
+    let next = after(among, &picked.get_untracked()).or_else(|| among.keys().next());
     if let Some(next) = next {
         picked.set(next.clone());
     }

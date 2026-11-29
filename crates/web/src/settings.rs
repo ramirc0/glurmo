@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use leptos::prelude::*;
 
 use crate::editor::Editor;
-use crate::state::{DEFAULT_LAYOUT, State, pick};
+use crate::state::{DEFAULT_LAYOUT, State};
+use glurmo_model::library::pick;
 use glurmo_model::theme::DEFAULT_THEME;
 
 /// The menu's id, which the gear names as its popover.
