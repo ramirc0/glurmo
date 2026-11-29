@@ -3,6 +3,7 @@
 mod header;
 mod history;
 mod list;
+mod menu;
 mod panes;
 mod replay;
 mod tables;
@@ -42,6 +43,7 @@ use crate::scene::Scene;
 use crate::tiles::Ink;
 use crate::tip::Pointed;
 use history::Drag;
+use menu::Menu;
 use replay::Replay;
 
 /// The state of the connection to the server.
@@ -96,6 +98,8 @@ pub struct Dashboard {
     palettes: BTreeMap<String, Palette>,
     /// The name of the palette asked for. Empty asks for the theme's own user colors.
     palette_name: String,
+    /// The gear's menu, while it is open.
+    menu: Option<Menu>,
     /// The panel the pointer last moved over.
     pointed: Option<Path>,
     /// The panel that fills the window in place of the layout, if one does.
@@ -172,6 +176,7 @@ impl Dashboard {
             theme_name: DEFAULT_THEME.to_owned(),
             palettes: BTreeMap::new(),
             palette_name: String::new(),
+            menu: None,
             pointed: None,
             filled: None,
             library_read: None,
@@ -258,9 +263,13 @@ impl Dashboard {
     /// Shows the layout named after the one shown, or the first after the last.
     fn next_layout(&mut self, cx: &mut Context<Self>) {
         let next = after(&self.layouts, &self.layout_name).or_else(|| self.layouts.keys().next());
-        let Some(name) = next.cloned() else {
-            return;
-        };
+        if let Some(name) = next.cloned() {
+            self.show_layout(name, cx);
+        }
+    }
+
+    /// Shows the layout named `name`, whole.
+    fn show_layout(&mut self, name: String, cx: &mut Context<Self>) {
         let span_s = self.history_span_s();
         self.layout_name = name;
         self.filled = None;
@@ -597,6 +606,10 @@ impl Dashboard {
         }
         let replaying = self.replay.is_some();
         match keystroke.key.as_str() {
+            "escape" if self.menu.is_some() => {
+                self.menu = None;
+                cx.notify();
+            }
             "f" | "escape" if self.filled.is_some() => {
                 self.filled = None;
                 cx.notify();
@@ -672,6 +685,18 @@ fn heading(title: &str, detail: Option<String>, colors: &Colors) -> Div {
         }))
 }
 
+/// `key` as a key cap.
+fn kbd(key: &'static str, colors: &Colors) -> Div {
+    div()
+        .px(px(5.))
+        .rounded(px(3.))
+        .bg(colors.overlay)
+        .text_color(colors.text)
+        .font_family(colors.mono.clone())
+        .text_size(px(12.))
+        .child(key)
+}
+
 /// A small control in the theme's mono face, filled in the text color while `on`.
 fn control(id: impl Into<ElementId>, on: bool, colors: &Colors) -> Stateful<Div> {
     div()
@@ -716,7 +741,9 @@ impl Render for Dashboard {
             .font_family(colors.sans.clone())
             .text_size(TEXT)
             .p(GAP)
+            .relative()
             .child(self.layout_view(&colors, window, cx))
+            .child(self.settings(&colors, cx))
             .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
 }

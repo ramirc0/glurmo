@@ -4,7 +4,7 @@ use glurmo_model::summary::{self, Tally};
 use glurmo_model::units::{percent, since, thousands};
 use gpui::{Div, FontWeight, IntoElement, Rgba, div, prelude::*, px, relative};
 
-use super::{Dashboard, LINE, Link};
+use super::{Dashboard, LINE, Link, PAD};
 use crate::clock::clock;
 use crate::colors::Colors;
 
@@ -63,7 +63,9 @@ impl Dashboard {
             .size_full()
             .items_center()
             .gap(px(36.))
-            .px(px(16.))
+            .pl(px(16.))
+            // Clear of the gear, which sits over the header's right end.
+            .pr(px(PAD + LINE + 16.))
             .py(px(6.))
             .rounded(px(8.))
             .bg(colors.surface)

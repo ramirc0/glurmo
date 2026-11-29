@@ -7,7 +7,7 @@ use gpui::{
     relative,
 };
 
-use super::{Dashboard, GAP, LINE, PAD, TEXT};
+use super::{Dashboard, GAP, LINE, PAD, TEXT, kbd};
 use crate::colors::Colors;
 
 /// How a slot in a split grows, shrinks and starts out.
@@ -151,16 +151,7 @@ fn keys(colors: &Colors) -> Div {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(
-                div()
-                    .px(px(5.))
-                    .rounded(px(3.))
-                    .bg(colors.overlay)
-                    .text_color(colors.text)
-                    .font_family(colors.mono.clone())
-                    .text_size(px(12.))
-                    .child(key),
-            )
+            .child(kbd(key, colors))
             .child(does)
     };
     div()

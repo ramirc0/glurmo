@@ -319,7 +319,8 @@ mod tests {
     /// then a second into a replay at 60× from a click there as `target/shot-replay.png`, then in the
     /// tui, tv and web layouts as `target/shot-tui.png` and so on, then with the chart zoomed out past
     /// the usage read as `target/shot-unread.png`, then in rose-pine with the mono palette as
-    /// `target/shot-theme.png`. Run it on a software Vulkan driver, so it claims no GPU:
+    /// `target/shot-theme.png`, then with the gear's menu listing the themes as `target/shot-menu.png`.
+    /// Run it on a software Vulkan driver, so it claims no GPU:
     /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
@@ -342,35 +343,13 @@ mod tests {
         let (core, _) = cx
             .update(|cx| window.read(cx).map(Dashboard::a_held_core))
             .unwrap();
-        let moved = |position| {
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position,
-                pressed_button: None,
-                modifiers: Modifiers::none(),
-            })
-        };
         send(&mut cx, window, [moved(core)]);
         save(&mut cx, window, "shot-hover");
         let on_chart = gpui::point(px(1480.), px(900.));
         send(&mut cx, window, [moved(on_chart)]);
         save(&mut cx, window, "shot-chart");
         cx.update(fixtures::serve_the_past);
-        let click = [
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position: on_chart,
-                modifiers: Modifiers::none(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
-                position: on_chart,
-                modifiers: Modifiers::none(),
-                click_count: 1,
-            }),
-        ];
-        send(&mut cx, window, click);
+        send(&mut cx, window, click(on_chart));
         cx.update(|cx| window.update(cx, |view, _, cx| view.play(Some(60), cx)))
             .unwrap();
         for _ in 0..60 {
@@ -378,13 +357,8 @@ mod tests {
             cx.run_until_parked();
         }
         save(&mut cx, window, "shot-replay");
-        let l = PlatformInput::KeyDown(KeyDownEvent {
-            keystroke: Keystroke::parse("l").unwrap(),
-            is_held: false,
-            prefer_character_input: false,
-        });
         for layout in ["tui", "tv", "web"] {
-            send(&mut cx, window, [l.clone()]);
+            send(&mut cx, window, [key("l")]);
             save(&mut cx, window, &format!("shot-{layout}"));
         }
         let zoom = PlatformInput::Scroll(gpui::ScrollEvent {
@@ -395,20 +369,53 @@ mod tests {
         });
         send(&mut cx, window, [zoom]);
         save(&mut cx, window, "shot-unread");
-        let key = |key: &'static str| {
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke: Keystroke::parse(key).unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            })
-        };
         send(&mut cx, window, [key("t"), key("p"), key("p")]);
         save(&mut cx, window, "shot-theme");
+        send(&mut cx, window, click(gpui::point(px(1576.), px(24.))));
+        send(&mut cx, window, click(gpui::point(px(1460.), px(60.))));
+        save(&mut cx, window, "shot-menu");
         let background = *shot.get_pixel(10, 10);
         assert!(
             shot.pixels().any(|pixel| *pixel != background),
             "the screenshot is blank"
         );
+    }
+
+    /// The pointer moving to `position`.
+    fn moved(position: gpui::Point<gpui::Pixels>) -> PlatformInput {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Modifiers::none(),
+        })
+    }
+
+    /// A left click at `position`.
+    fn click(position: gpui::Point<gpui::Pixels>) -> [PlatformInput; 2] {
+        [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        ]
+    }
+
+    /// A press of `key`.
+    fn key(key: &'static str) -> PlatformInput {
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        })
     }
 
     /// Hands `inputs` to `window` in turn, and lets it settle.
