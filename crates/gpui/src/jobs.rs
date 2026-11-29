@@ -3,12 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use glurmo_model::Cluster;
 use glurmo_model::highlight::{Highlight, Members};
 use glurmo_model::jobs::{GroupKey, JobGroup, Order, Phase, Search, job_groups};
 use glurmo_model::palette::{Coloring, JobColor};
 use glurmo_model::theme::Theme;
 use glurmo_model::units::{count, gigabytes, since, span, thousands};
+use glurmo_model::{Cluster, Login};
 use gpui::{
     AnyElement, Canvas, Div, IntoElement, PathBuilder, Pixels, Rgba, SharedString, canvas, div,
     point, prelude::*, px,
@@ -91,6 +91,10 @@ pub struct Picks {
     pub text: String,
     /// Only this phase, or both.
     pub phase: Option<Phase>,
+    /// Only the jobs of [`Picks::me`].
+    pub mine: bool,
+    /// Who the user is, if the command line named them.
+    pub me: Option<Login>,
     /// Only jobs that hold or ask for GPUs.
     pub gpus: bool,
     /// The order within each phase.
@@ -159,7 +163,7 @@ impl Listing {
         let search = Search {
             text: &picks.text,
             phase: picks.phase,
-            login: None,
+            login: picks.me.as_ref().filter(|_| picks.mine),
             gpus: picks.gpus,
         };
         for group in job_groups(cluster, &search, picks.order) {
@@ -608,5 +612,18 @@ mod tests {
         let wren = rows(&wren);
         assert_eq!(wren.len(), 1, "one of wren's two jobs is in long");
         assert_eq!(wren[0].cells[USER], "wren");
+        let me = Some(Login("wren".to_owned()));
+        let mine = listing(&Picks {
+            mine: true,
+            me: me.clone(),
+            ..Picks::default()
+        });
+        assert_eq!(rows(&mine).len(), 2, "wren has two jobs");
+        assert!(rows(&mine).iter().all(|row| row.cells[USER] == "wren"));
+        let not_mine = listing(&Picks {
+            me,
+            ..Picks::default()
+        });
+        assert_eq!(rows(&not_mine).len(), rows(&all).len());
     }
 }

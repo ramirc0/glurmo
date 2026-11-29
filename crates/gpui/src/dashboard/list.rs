@@ -141,7 +141,8 @@ impl Dashboard {
             )
     }
 
-    /// The search field, then chips that pick a phase, then one that keeps jobs with GPUs.
+    /// The search field, then chips that pick a phase, then ones that keep the user's jobs and jobs
+    /// with GPUs. The user's chip shows only once a login is named.
     fn controls(&self, colors: &Colors, window: &Window, cx: &mut Context<Self>) -> [Div; 3] {
         let group = || {
             div()
@@ -167,7 +168,12 @@ impl Dashboard {
                     }
                 })
         };
-        let chip = |label: &'static str, on: bool| control(label, on).cursor_pointer().child(label);
+        let chip = |label: &'static str, on: bool| {
+            control(label, on)
+                .cursor_pointer()
+                .debug_selector(|| label.to_owned())
+                .child(label)
+        };
         let phase = |label: &'static str, which: Option<Phase>, cx: &mut Context<Self>| {
             chip(label, self.picks.phase == which).on_click(cx.listener(move |this, _, _, cx| {
                 this.picks.phase = which;
@@ -204,13 +210,23 @@ impl Dashboard {
                 .child(phase("all", None, cx))
                 .child(phase("running", Some(Phase::Running), cx))
                 .child(phase("pending", Some(Phase::Pending), cx)),
-            group().child(
-                chip("gpu", self.picks.gpus).on_click(cx.listener(|this, _, _, cx| {
-                    this.picks.gpus = !this.picks.gpus;
-                    this.relist();
-                    cx.notify();
-                })),
-            ),
+            group()
+                .when(self.picks.me.is_some(), |group| {
+                    group.child(chip("mine", self.picks.mine).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.picks.mine = !this.picks.mine;
+                            this.relist();
+                            cx.notify();
+                        },
+                    )))
+                })
+                .child(
+                    chip("gpu", self.picks.gpus).on_click(cx.listener(|this, _, _, cx| {
+                        this.picks.gpus = !this.picks.gpus;
+                        this.relist();
+                        cx.notify();
+                    })),
+                ),
         ]
     }
 

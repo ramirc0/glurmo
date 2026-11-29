@@ -16,7 +16,7 @@ use glurmo_model::theme::Theme;
 use glurmo_model::tiles::Spot;
 use glurmo_model::tiles::{Board, owner_at};
 use glurmo_model::tip::Tip;
-use glurmo_model::{Cluster, Delta, Occupancies, Owner, Snapshot, UnixTime};
+use glurmo_model::{Cluster, Delta, Login, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
     App, Context, DispatchPhase, FocusHandle, IntoElement, MouseMoveEvent, Pixels, Point,
     ScrollHandle, ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*,
@@ -112,6 +112,12 @@ impl Dashboard {
         self.colors = Some(Colors::of(&theme));
         self.theme = Some(theme);
         self.refresh();
+    }
+
+    /// Takes `login` as the user's, which the job list's `mine` chip keeps.
+    pub fn name_me(&mut self, login: Login) {
+        self.picks.me = Some(login);
+        self.relist();
     }
 
     /// Marks the stream as followed.
@@ -451,6 +457,22 @@ mod tests {
         cx.simulate_input("x");
         view.read_with(cx, |this, _| {
             assert_eq!(this.picks.text, "", "escape left the field");
+        });
+    }
+
+    #[gpui::test]
+    fn the_mine_chip_shows_only_once_a_login_is_named(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        assert!(cx.debug_bounds("mine").is_none());
+        view.update(cx, |this, cx| {
+            this.name_me(Login("wren".to_owned()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let chip = cx.debug_bounds("mine").expect("a mine chip");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.listing.lines.len(), 2, "wren has two jobs");
         });
     }
 

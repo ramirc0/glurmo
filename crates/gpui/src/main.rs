@@ -1,6 +1,6 @@
-//! glurmo's desktop view: a native window, drawn with gpui, that follows the server named by its one
-//! argument, by default `http://127.0.0.1:8765`. `RUST_LOG=info` logs what it does, such as the GPU it
-//! draws with.
+//! glurmo's desktop view: a native window, drawn with gpui, that follows the server named by its
+//! argument, by default `http://127.0.0.1:8765`. `--me LOGIN` names the user, as the web view's `?me=`
+//! does. `RUST_LOG=info` logs what it does, such as the GPU it draws with.
 
 mod clock;
 mod colors;
@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use glurmo_model::UnixTime;
+use glurmo_model::{Login, UnixTime};
 use gpui::{
     App, AsyncApp, Bounds, TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, prelude::*,
     px, size,
@@ -37,8 +37,8 @@ const FONTS: [&[u8]; 7] = [
     include_bytes!("../fonts/commit-mono-400-italic.otf"),
 ];
 
-/// Loads the fonts, opens the window and starts following `server`.
-fn run(http: Arc<dyn HttpClient>, server: String) {
+/// Loads the fonts, opens the window and starts following `server`, as `me` if named.
+fn run(http: Arc<dyn HttpClient>, server: String, me: Option<Login>) {
     gpui_platform::application()
         .with_http_client(http)
         .run(move |cx: &mut App| {
@@ -65,7 +65,11 @@ fn run(http: Arc<dyn HttpClient>, server: String) {
                         .detach();
                     cx.spawn(async move |view, cx| keep_time(view, cx).await)
                         .detach();
-                    Dashboard::new(cx)
+                    let mut view = Dashboard::new(cx);
+                    if let Some(me) = me {
+                        view.name_me(me);
+                    }
+                    view
                 })
             })
             .expect("a window opens");
@@ -95,14 +99,26 @@ fn add_fonts(cx: &mut App) {
         .expect("the embedded fonts load");
 }
 
+/// The server and the user that `arguments` name, as `[--me LOGIN] [SERVER]`.
+fn read(mut arguments: impl Iterator<Item = String>) -> (String, Option<Login>) {
+    let (mut server, mut me) = (None, None);
+    while let Some(argument) = arguments.next() {
+        if argument == "--me" {
+            me = arguments.next().map(Login);
+        } else {
+            server = Some(argument);
+        }
+    }
+    let server = server.unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
+    (server.trim_end_matches('/').to_owned(), me)
+}
+
 fn main() {
     env_logger::init();
-    let server = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
+    let (server, me) = read(std::env::args().skip(1));
     let http =
         reqwest_client::ReqwestClient::user_agent("glurmo-gpui").expect("an HTTP client builds");
-    run(Arc::new(http), server.trim_end_matches('/').to_owned());
+    run(Arc::new(http), server, me);
 }
 
 #[cfg(test)]
@@ -110,6 +126,21 @@ mod tests {
     use gpui::{HeadlessAppContext, Modifiers, MouseMoveEvent, PlatformInput};
 
     use super::*;
+
+    #[test]
+    fn the_command_line_names_a_server_and_maybe_a_user() {
+        let read = |line: &str| read(line.split_whitespace().map(str::to_owned));
+        assert_eq!(read(""), ("http://127.0.0.1:8765".to_owned(), None));
+        let wren = Some(Login("wren".to_owned()));
+        assert_eq!(
+            read("--me wren http://z:9/"),
+            ("http://z:9".to_owned(), wren.clone())
+        );
+        assert_eq!(
+            read("http://z:9 --me wren"),
+            ("http://z:9".to_owned(), wren)
+        );
+    }
 
     /// Renders the window offscreen and saves it as `target/shot.png`, then with the pointer on a
     /// held core as `target/shot-hover.png`. Run it on a software Vulkan driver, so it claims no GPU:
