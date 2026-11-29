@@ -384,8 +384,9 @@ impl<'a> Chart<'a> {
     }
 
     /// Time labels on whole steps in a time zone `offset_s` seconds east of UTC, as often as they stay
-    /// apart. Steps under a day label the time, and longer ones the date. The views drop labels that
-    /// run past the graph's right edge, at [`Chart::right`].
+    /// apart. Steps under a day label the time, and longer ones the date. On a chart longer than a day,
+    /// midnights label the date too, so the days can be told apart. The views drop labels that run
+    /// past the graph's right edge, at [`Chart::right`].
     ///
     /// # Examples
     ///
@@ -424,7 +425,7 @@ impl<'a> Chart<'a> {
                 #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
                 x: LABELS + (at - from) as f64 * per_second,
                 at: UnixTime(at),
-                dated: every >= DAY_S,
+                dated: every >= DAY_S || (span_s > DAY_S && (at + offset_s) % DAY_S == 0),
             })
             .collect()
     }
@@ -476,5 +477,55 @@ impl<'a> Chart<'a> {
         (0.0..=1.0).contains(&across).then(|| {
             UnixTime(self.stretch.from + (across * self.stretch.span_s as f64).round() as i64)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chart_over_a_day_long_dates_its_midnights() {
+        let (usage, cluster) = (Usage::default(), Cluster::default());
+        let stretch = Stretch {
+            from: 0,
+            span_s: 8 * DAY_S,
+        };
+        let chart = Chart::lay_out(
+            &usage,
+            &cluster,
+            StackBy::Name,
+            stretch,
+            LABELS + 1_900.0,
+            140.0,
+        )
+        .unwrap();
+        let ticks = chart.ticks(0);
+        assert_eq!(ticks[1].at, UnixTime(DAY_S), "every 12 hours");
+        let dated: Vec<_> = ticks.iter().map(|tick| tick.dated).collect();
+        assert_eq!(
+            dated[..4],
+            [false, true, false, true],
+            "midnights carry the date"
+        );
+    }
+
+    #[test]
+    fn a_day_long_chart_labels_only_times() {
+        let (usage, cluster) = (Usage::default(), Cluster::default());
+        let stretch = Stretch {
+            from: 0,
+            span_s: DAY_S,
+        };
+        let chart = Chart::lay_out(
+            &usage,
+            &cluster,
+            StackBy::Name,
+            stretch,
+            LABELS + 960.0,
+            140.0,
+        )
+        .unwrap();
+        assert!(chart.ticks(0).iter().all(|tick| !tick.dated));
     }
 }

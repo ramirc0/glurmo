@@ -7,7 +7,7 @@ All notable changes to glurmo are listed here. The format follows [Keep a Change
 ### Added
 
 - The guide walks through hosting the web view outside the cluster, with the chisel tunnel unit and the stack in `deploy/coolify`.
-- An experimental desktop view, drawn with gpui in `crates/gpui`, shows the header, every node's cores and the job list in a native window. `just gpui URL` runs it against a glurmo server, and `--help` says how. Its header and tiles look like the web view's, and the header keeps the time and says how long any trouble has lasted. The job list shows each job's state in its color and the web view's columns, and a click opens a group to list its jobs. Chips pick running or pending jobs or those with GPUs, and a search field narrows the list as you type. `--me LOGIN` adds a chip for your own jobs. Under them, the last day's cores in use are stacked by user over the queue's depth, as in the web view, and a line marks the moment under the pointer. The chart doubles as a timeline, as in the web view: the wheel pans it, shift or ctrl with the wheel zooms it, a drag zooms to the stretch it selects, and a click replays the cluster from that moment with pause, speeds and back to live. `--at TIME --speed SPEED` opens a replay. Hovering a tile lights the job or node under the pointer and its rows in the job list, with the web view's tooltip.
+- An experimental desktop view, drawn with gpui in `crates/gpui`, shows the header, every node's cores and the job list in a native window. `just gpui URL` runs it against a glurmo server, and `--help` says how. Its header and tiles look like the web view's, and the header keeps the time and says how long any trouble has lasted. The job list shows each job's state in its color and the web view's columns, and a click opens a group to list its jobs. Chips pick running or pending jobs or those with GPUs, and a search field narrows the list as you type. `--me LOGIN` adds a chip for your own jobs. Under them, the last day's cores in use are stacked by user over the queue's depth, as in the web view, and a line marks the moment under the pointer. The chart doubles as a timeline, as in the web view. The wheel pans it, shift or ctrl with the wheel zooms it, and a drag zooms to the stretch it selects. A click replays the cluster from that moment, with pause, speeds and back to live. `--at TIME --speed SPEED` opens a replay. Hovering a tile lights the job or node under the pointer and its rows in the job list, with the web view's tooltip.
 
 ### Changed
 
@@ -15,6 +15,7 @@ All notable changes to glurmo are listed here. The format follows [Keep a Change
 
 ### Fixed
 
+- A history chart longer than a day labels each midnight with its date. Before, a chart of a few days labeled only `00:00` and `12:00`, so its days could not be told apart.
 - The web view says `signed out, reload the page to sign in again` when a login in front of it has ended, in the header and in the history panel. Before, the history panel showed the browser's `TypeError: Failed to fetch`, and the header said the server was unreachable. A read that fails on the network now leads with `cannot reach the server`.
 
 ## [0.8.1] - 2026-11-26
