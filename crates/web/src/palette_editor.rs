@@ -10,9 +10,9 @@ use leptos::prelude::*;
 
 use crate::colormap::{COLORMAPS, sampled};
 use crate::editor::{Editor, file_name_for};
-use crate::history::parse_span;
 use crate::state::State;
 use crate::theme_editor::color_input;
+use glurmo_model::units::read_span;
 
 /// The id of the list of names a bound row suggests.
 const NAMES: &str = "palette-names";
@@ -171,7 +171,7 @@ fn By() -> impl IntoView {
         _ => None,
     };
     let set_within = move |event: leptos::ev::Event| {
-        let Some(seconds) = parse_span(&event_target_value(&event)) else {
+        let Some(seconds) = read_span(&event_target_value(&event)) else {
             return;
         };
         let within = match u32::try_from(seconds / 3_600) {

@@ -83,6 +83,46 @@ pub fn span(seconds: i64) -> String {
     }
 }
 
+/// Writes a span as a person would type it: in whole days when it is a whole number of them, and
+/// else in whole hours. [`read_span`] reads it back.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::units::typed_span;
+///
+/// assert_eq!(typed_span(2 * 86_400), "2d");
+/// assert_eq!(typed_span(36 * 3_600), "36h");
+/// ```
+pub fn typed_span(seconds: i64) -> String {
+    if seconds % 86_400 == 0 {
+        format!("{}d", seconds / 86_400)
+    } else {
+        format!("{}h", seconds / 3_600)
+    }
+}
+
+/// Reads a span typed as a count of hours or days, such as `6h` or `3 d`, in seconds.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::units::read_span;
+///
+/// assert_eq!(read_span(" 3 d "), Some(259_200));
+/// assert_eq!(read_span("6 hours"), None);
+/// ```
+pub fn read_span(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (count, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
+    let unit = match unit.trim() {
+        "h" => 3_600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    count.parse::<i64>().ok()?.checked_mul(unit)
+}
+
 /// Writes a stretch of time left in whole hours up to two days, then as [`span`] does, so a day
 /// reads as `24h` beside `4h` and `8h`.
 ///
@@ -177,6 +217,21 @@ pub fn percent(part: u64, whole: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spans_read_back_as_written() {
+        assert_eq!(read_span("6h"), Some(21_600));
+        assert_eq!(read_span("90d").map(typed_span).as_deref(), Some("90d"));
+        assert_eq!(read_span("36h").map(typed_span).as_deref(), Some("36h"));
+        assert_eq!(read_span("48h").map(typed_span).as_deref(), Some("2d"));
+    }
+
+    #[test]
+    fn spans_need_a_count_and_a_unit_that_fit() {
+        for text in ["", "6", "h", "6m", "6 hours", "-6h", "99999999999999999d"] {
+            assert_eq!(read_span(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn numbers_and_spans_read_short() {

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use glurmo_model::chart::{Band, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, SPANS_S, Timeline};
 use glurmo_model::layout::{Span, StackBy};
-use glurmo_model::units::thousands;
+use glurmo_model::units::{read_span, thousands, typed_span};
 use glurmo_model::{Login, UnixTime};
 use leptos::prelude::*;
 use web_sys::CanvasRenderingContext2d;
@@ -338,33 +338,12 @@ fn describe(state: State) -> String {
     format!("stacked by user · queue in tasks{to}")
 }
 
-/// A span in its largest whole unit, such as `6h` or `3d`.
-fn length(span_s: i64) -> String {
-    if span_s % 86_400 == 0 {
-        format!("{}d", span_s / 86_400)
-    } else {
-        format!("{}h", span_s / 3_600)
-    }
-}
-
-/// A span typed as a count of hours or days, such as `6h` or `3 d`.
-pub fn parse_span(text: &str) -> Option<i64> {
-    let text = text.trim();
-    let (count, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
-    let unit = match unit.trim() {
-        "h" => 3_600,
-        "d" => 86_400,
-        _ => return None,
-    };
-    Some(count.parse::<i64>().ok()? * unit)
-}
-
 /// The timeline's span as text to edit, and a button back to now once the timeline is panned away.
 #[component]
 fn SpanPicker(span_s: Signal<i64>) -> impl IntoView {
     let state = expect_context::<State>();
     let typed = move |event: web_sys::Event| {
-        if let Some(span) = parse_span(&event_target_value(&event)) {
+        if let Some(span) = read_span(&event_target_value(&event)) {
             state.timeline.update(|timeline| {
                 timeline.span_s = Some(span.clamp(SPANS_S.0, SPANS_S.1));
             });
@@ -372,7 +351,7 @@ fn SpanPicker(span_s: Signal<i64>) -> impl IntoView {
         // Text that names no span, or the span already shown, leaves the signal unchanged, so the
         // binding would not rewrite the field.
         let field: web_sys::HtmlInputElement = event_target(&event);
-        field.set_value(&length(span_s.get_untracked()));
+        field.set_value(&typed_span(span_s.get_untracked()));
     };
     view! {
         <span class="controls">
@@ -381,7 +360,7 @@ fn SpanPicker(span_s: Signal<i64>) -> impl IntoView {
                 type="text"
                 spellcheck="false"
                 title="span, such as 6h or 3d"
-                prop:value=move || length(span_s.get())
+                prop:value=move || typed_span(span_s.get())
                 on:change=typed
             />
             {move || {
@@ -463,27 +442,6 @@ fn axis(context: &CanvasRenderingContext2d, chart: &Chart, from: i64, height: f6
             .map_or(0.0, |metrics| metrics.width());
         if tick.x + text_w <= chart.right() {
             let _ = context.fill_text(&text, tick.x, height - 4.0);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spans_read_back_as_written() {
-        assert_eq!(parse_span("6h"), Some(21_600));
-        assert_eq!(parse_span(" 3 d "), Some(259_200));
-        assert_eq!(parse_span("90d").map(length).as_deref(), Some("90d"));
-        assert_eq!(parse_span("36h").map(length).as_deref(), Some("36h"));
-        assert_eq!(parse_span("48h").map(length).as_deref(), Some("2d"));
-    }
-
-    #[test]
-    fn spans_need_a_count_and_a_unit() {
-        for text in ["", "6", "h", "6m", "6 hours", "-6h"] {
-            assert_eq!(parse_span(text), None, "{text:?}");
         }
     }
 }
