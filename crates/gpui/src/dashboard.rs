@@ -5,6 +5,7 @@ mod history;
 mod list;
 mod panes;
 mod replay;
+mod tables;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -28,9 +29,9 @@ use glurmo_model::units::typed_span;
 use glurmo_model::usage::Usage;
 use glurmo_model::{Cluster, Delta, Login, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
-    Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollHandle, ScrollStrategy, SharedString, Size, Stateful,
-    Task, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
+    App, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, MouseMoveEvent, Pixels, Point, ScrollHandle, ScrollStrategy, SharedString, Size,
+    Stateful, Task, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::colors::Colors;
@@ -73,6 +74,11 @@ const GAP: Pixels = px(8.);
 
 /// The size of the page's text.
 const TEXT: Pixels = px(13.);
+
+/// The height of a line of text in a panel, and a panel's padding above and below it, as the web
+/// view's `--line` and `--pad`.
+const LINE: f32 = 20.;
+const PAD: f32 = 6.;
 
 /// The whole window.
 pub struct Dashboard {
@@ -483,6 +489,21 @@ impl Dashboard {
             .child(board)
     }
 
+    /// A hover listener that lights `lit` while the pointer is on its element.
+    fn lights_while_hovered(
+        lit: Highlight,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered {
+                this.light(Some(lit.clone()), cx);
+            } else if this.highlight.as_ref() == Some(&lit) {
+                // gpui can tell the next row of the pointer before this one of its leaving.
+                this.light(None, cx);
+            }
+        })
+    }
+
     /// Narrows the job list to what `field` holds as it changes. Escape clears it.
     fn edit_search(&mut self, field: &Entity<Field>, edit: Edit, cx: &mut Context<Self>) {
         match edit {
@@ -523,6 +544,43 @@ impl Dashboard {
             _ => {}
         }
     }
+}
+
+/// A panel's box, its lines of text `LINE` tall.
+fn panel(colors: &Colors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .px(px(12.))
+        .py(px(PAD))
+        .rounded(px(8.))
+        .bg(colors.surface)
+        .line_height(px(LINE))
+}
+
+/// A panel's title, with `detail` beside it in the mono face.
+fn heading(title: &str, detail: Option<String>, colors: &Colors) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .mb(px(4.))
+        .text_size(px(11.))
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_color(colors.subtle)
+                .child(title.to_uppercase()),
+        )
+        .children(detail.map(|detail| {
+            div()
+                .ml(px(10.))
+                .font_family(colors.mono.clone())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.muted)
+                .child(detail)
+        }))
 }
 
 /// A small control in the theme's mono face, filled in the text color while `on`.

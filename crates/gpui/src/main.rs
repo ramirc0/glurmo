@@ -277,7 +277,8 @@ mod tests {
     /// Renders the window offscreen and saves it as `target/shot.png`, then with the pointer on a
     /// held core as `target/shot-hover.png`, then on the history chart as `target/shot-chart.png`,
     /// then a second into a replay at 60× from a click there as `target/shot-replay.png`, then in the
-    /// web layout as `target/shot-web.png`. Run it on a software Vulkan driver, so it claims no GPU:
+    /// tui, tv and web layouts as `target/shot-tui.png` and so on. Run it on a software Vulkan driver,
+    /// so it claims no GPU:
     /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
@@ -341,8 +342,10 @@ mod tests {
             is_held: false,
             prefer_character_input: false,
         });
-        send(&mut cx, window, [l.clone(), l.clone(), l]);
-        save(&mut cx, window, "shot-web");
+        for layout in ["tui", "tv", "web"] {
+            send(&mut cx, window, [l.clone()]);
+            save(&mut cx, window, &format!("shot-{layout}"));
+        }
         let background = *shot.get_pixel(10, 10);
         assert!(
             shot.pixels().any(|pixel| *pixel != background),

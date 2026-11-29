@@ -4,12 +4,9 @@ use glurmo_model::summary::{self, Tally};
 use glurmo_model::units::{percent, since, thousands};
 use gpui::{Div, FontWeight, IntoElement, Rgba, div, prelude::*, px, relative};
 
-use super::{Dashboard, Link};
+use super::{Dashboard, LINE, Link};
 use crate::clock::clock;
 use crate::colors::Colors;
-
-/// The height of each of the two lines that the header's columns hold.
-const LINE: f32 = 20.;
 
 impl Dashboard {
     /// The cluster over the time, then a caption over a value for each count, with bars for what

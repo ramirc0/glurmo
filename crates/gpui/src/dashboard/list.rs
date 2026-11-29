@@ -10,7 +10,7 @@ use gpui::{
     prelude::*, px, uniform_list,
 };
 
-use super::{Dashboard, GAP, chip, control};
+use super::{Dashboard, GAP, chip, control, heading, panel};
 use crate::colors::Colors;
 use crate::jobs::{COLUMNS, Kind, Line, Listing, ROW, Table};
 
@@ -85,79 +85,50 @@ impl Dashboard {
         )
         .track_scroll(&self.list)
         .flex_1();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .px(px(12.))
-            .py(px(6.))
-            .rounded(px(8.))
-            .bg(colors.surface)
-            .line_height(ROW)
-            .child(title)
-            .child(
-                div()
-                    .id("table")
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_x_scroll()
-                    .track_scroll(&self.table)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(table.width)
-                            .font_family(colors.mono.clone())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .italic()
-                                    .text_color(colors.muted)
-                                    .children(headings),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .text_size(px(TEXT))
-                                    .child(list),
-                            ),
-                    ),
-            )
+        panel(colors).child(title).child(
+            div()
+                .id("table")
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .overflow_x_scroll()
+                .track_scroll(&self.table)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(table.width)
+                        .font_family(colors.mono.clone())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .italic()
+                                .text_color(colors.muted)
+                                .children(headings),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .text_size(px(TEXT))
+                                .child(list),
+                        ),
+                ),
+        )
     }
 
     /// The panel's title with the task counts, then its controls, which wrap onto a second line in a
     /// narrow panel.
     fn title(&self, colors: &Colors, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
+        heading("jobs", Some(self.listing.counts()), colors)
             .flex_wrap()
-            .flex_none()
-            .items_center()
             .gap_y(px(4.))
-            .mb(px(4.))
-            .text_size(px(11.))
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(colors.subtle)
-                    .child("JOBS"),
-            )
-            .child(
-                div()
-                    .ml(px(10.))
-                    .font_family(colors.mono.clone())
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors.muted)
-                    .child(self.listing.counts()),
-            )
             .children(self.controls(colors, cx))
     }
 
@@ -237,16 +208,7 @@ impl Dashboard {
             }
             Line::Row(row) => row,
         };
-        let keys = row.members().keys.clone();
-        let hover = cx.listener(move |this, hovered: &bool, _, cx| {
-            let lit = Highlight::Jobs(keys.clone());
-            if *hovered {
-                this.light(Some(lit), cx);
-            } else if this.highlight.as_ref() == Some(&lit) {
-                // gpui can tell the next row of the pointer before this one of its leaving.
-                this.light(None, cx);
-            }
-        });
+        let hover = Self::lights_while_hovered(Highlight::Jobs(row.members().keys.clone()), cx);
         let line = line
             .when(row.kind == Kind::Child, |line| {
                 line.text_color(colors.subtle)

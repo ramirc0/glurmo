@@ -1,19 +1,11 @@
-//! A layout's split tree as nested flex boxes, sized as the web view sizes them, with each panel the
-//! view draws in its place, and a note in place of each it does not draw yet.
+//! A layout's split tree as nested flex boxes, sized as the web view sizes them, with each panel in
+//! its place.
 
 use glurmo_model::layout::{Direction, Pane, Size};
-use gpui::{
-    AnyElement, Context, Div, FontWeight, Length, Pixels, Window, div, font, prelude::*, px,
-    relative,
-};
+use gpui::{AnyElement, Context, Div, Length, Pixels, Window, div, font, prelude::*, px, relative};
 
-use super::{Dashboard, GAP, TEXT};
+use super::{Dashboard, GAP, LINE, PAD, TEXT};
 use crate::colors::Colors;
-
-/// The height of a line of text in a panel, and a panel's padding above and below it, as the web
-/// view's `--line` and `--pad`.
-const LINE: f32 = 20.;
-const PAD: f32 = 6.;
 
 /// How a slot in a split grows, shrinks and starts out.
 #[derive(Debug, PartialEq)]
@@ -116,35 +108,54 @@ impl Dashboard {
             Pane::Tiles { group } => self.tiles(*group, cx).into_any_element(),
             Pane::Jobs => self.jobs(colors, window, cx).into_any_element(),
             Pane::History { stack, .. } => self.history(*stack, colors, cx).into_any_element(),
-            other => missing(other, colors).into_any_element(),
+            Pane::Users => self.users(colors, window, cx).into_any_element(),
+            Pane::Groups => self.groups(colors, window, cx).into_any_element(),
+            Pane::Queue { by } => self.queue(*by, colors, window, cx).into_any_element(),
+            Pane::Partitions => self.partitions(colors, window, cx).into_any_element(),
+            Pane::Nodes => self.nodes(colors, window, cx).into_any_element(),
+            Pane::Ticker => self.ticker(colors, window, cx).into_any_element(),
+            Pane::Mine => self.mine(colors, window, cx).into_any_element(),
+            Pane::Keys => keys(colors).into_any_element(),
         }
     }
 }
 
-/// A panel in place of `pane`, which the view does not draw yet.
-fn missing(pane: &Pane, colors: &Colors) -> Div {
+/// The keys the view answers to.
+fn keys(colors: &Colors) -> Div {
+    let key = |key: &'static str, does: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .px(px(5.))
+                    .rounded(px(3.))
+                    .bg(colors.overlay)
+                    .text_color(colors.text)
+                    .font_family(colors.mono.clone())
+                    .text_size(px(12.))
+                    .child(key),
+            )
+            .child(does)
+    };
     div()
         .flex()
-        .flex_col()
         .size_full()
+        .items_center()
+        .gap(px(24.))
         .px(px(12.))
-        .py(px(PAD))
         .rounded(px(8.))
         .bg(colors.surface)
-        .line_height(px(LINE))
-        .debug_selector(|| format!("missing {}", pane.kind()))
-        .child(
-            div()
-                .text_size(px(11.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(colors.subtle)
-                .child(pane.kind().to_uppercase()),
-        )
-        .child(
-            div()
-                .text_color(colors.muted)
-                .child(format!("{} is not in the desktop view yet.", pane.label())),
-        )
+        .text_color(colors.muted)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .debug_selector(|| "Keys".to_owned())
+        .child(key("l", "layout"))
+        .child(key("1–5", "replay speed"))
+        .child(key("0", "pause"))
+        .child(key("esc", "live"))
+        .child("hover a row to light up its cores, or a core for its job")
 }
 
 #[cfg(test)]
@@ -171,25 +182,34 @@ mod tests {
     }
 
     #[gpui::test]
-    fn l_steps_through_the_layouts_and_panels_not_drawn_yet_say_so(cx: &mut TestAppContext) {
+    fn l_steps_through_the_layouts_and_each_draws_its_panels(cx: &mut TestAppContext) {
         let (view, cx) = window(cx);
-        assert!(cx.debug_bounds("history").is_some());
-        assert!(cx.debug_bounds("missing Users").is_none());
         let mut seen = Vec::new();
         for _ in 0..4 {
+            let panels: Vec<&str> = [
+                "Users",
+                "Queue",
+                "Nodes",
+                "Partitions",
+                "Ticker",
+                "Keys",
+                "history",
+            ]
+            .into_iter()
+            .filter(|panel| cx.debug_bounds(panel).is_some())
+            .collect();
+            seen.push((shown(&view, cx), panels));
             cx.simulate_keystrokes("l");
-            seen.push(shown(&view, cx));
         }
-        assert_eq!(seen, ["tui", "tv", "web", "jobs"], "and around again");
-        cx.simulate_keystrokes("l l l");
-        assert_eq!(shown(&view, cx), "web");
-        for missing in ["missing Users", "missing Queue", "missing Ticker"] {
-            assert!(cx.debug_bounds(missing).is_some(), "{missing}");
-        }
-        assert!(
-            cx.debug_bounds("history").is_some(),
-            "the panels it draws stay"
-        );
+        let expected = [
+            ("jobs", vec!["history"]),
+            ("tui", vec!["Users", "Queue", "Nodes", "Keys", "history"]),
+            ("tv", vec!["Users", "Partitions", "history"]),
+            ("web", vec!["Users", "Queue", "Ticker", "history"]),
+        ];
+        let expected = expected.map(|(name, panels)| (name.to_owned(), panels));
+        assert_eq!(seen, expected);
+        assert_eq!(shown(&view, cx), "jobs", "and around again");
     }
 
     #[gpui::test]
