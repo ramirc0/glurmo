@@ -380,7 +380,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures;
-    use crate::jobs::{Kind, Line};
+    use crate::jobs::{Kind, Line, ROW};
 
     /// The busy fixture in a 1600 by 1300 window, tall enough for full tiles.
     fn busy_window(cx: &mut TestAppContext) -> (gpui::Entity<Dashboard>, &mut VisualTestContext) {
@@ -435,6 +435,26 @@ mod tests {
             assert_eq!(this.highlight, Some(Highlight::Jobs(keys)));
             assert!(this.tip.is_none());
         });
+    }
+
+    #[gpui::test]
+    fn moving_down_the_list_or_up_lights_the_row_under_the_pointer(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        let first = first_row(&view, cx);
+        let lit_by = |index: usize, view: &gpui::Entity<Dashboard>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                let Some(Line::Row(row)) = this.listing.lines.get(index) else {
+                    panic!("a row at {index}");
+                };
+                Some(Highlight::Jobs(row.members().keys.clone()))
+            })
+        };
+        for (index, row) in [(0, 0.), (1, 1.), (2, 2.), (1, 1.), (0, 0.)] {
+            cx.simulate_mouse_move(first + point(px(0.), ROW * row), None, Modifiers::none());
+            cx.run_until_parked();
+            let lit = lit_by(index, &view, cx);
+            view.read_with(cx, |this, _| assert_eq!(this.highlight, lit, "row {index}"));
+        }
     }
 
     #[gpui::test]

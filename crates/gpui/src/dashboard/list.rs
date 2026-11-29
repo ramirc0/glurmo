@@ -284,8 +284,13 @@ impl Dashboard {
         };
         let keys = row.members().keys.clone();
         let hover = cx.listener(move |this, hovered: &bool, _, cx| {
-            let lit = hovered.then(|| Highlight::Jobs(keys.clone()));
-            this.light(lit, cx);
+            let lit = Highlight::Jobs(keys.clone());
+            if *hovered {
+                this.light(Some(lit), cx);
+            } else if this.highlight.as_ref() == Some(&lit) {
+                // gpui can tell the next row of the pointer before this one of its leaving.
+                this.light(None, cx);
+            }
         });
         let line = line
             .when(row.kind == Kind::Child, |line| {
