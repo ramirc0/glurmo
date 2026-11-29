@@ -270,6 +270,9 @@ pub struct Chart<'a> {
     pub bands: Vec<Band<'a>>,
     /// Each step's tasks waiting, as bars up from the strip's floor, scaled to the deepest.
     pub queue: Vec<Rect>,
+    /// The graph and queue strip where the stretch runs past the usage read for it, so that an empty
+    /// stretch there means not read yet rather than idle.
+    pub unread: Vec<Rect>,
     stretch: Stretch,
     graph_w: f64,
 }
@@ -373,11 +376,26 @@ impl<'a> Chart<'a> {
                 });
             }
         }
+        let unread = [
+            (from, from.max(usage.from.0)),
+            (usage.to.0.min(from + span_s), from + span_s),
+        ]
+        .into_iter()
+        .map(|(start, end)| (edge(start), edge(end)))
+        .filter(|(x, right)| right > x)
+        .map(|(x, right)| Rect {
+            x,
+            y: 0.0,
+            w: right - x,
+            h: graph_h + QUEUE,
+        })
+        .collect();
         Some(Self {
             scale,
             graph_h,
             bands,
             queue,
+            unread,
             stretch,
             graph_w,
         })
@@ -483,6 +501,59 @@ impl<'a> Chart<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_the_usage_does_not_cover_is_unread() {
+        let usage = Usage {
+            from: UnixTime(1_000),
+            to: UnixTime(2_000),
+            step_s: 100,
+            ..Usage::default()
+        };
+        let cluster = Cluster::default();
+        let lay_out = |from, span_s| {
+            let stretch = Stretch { from, span_s };
+            let chart = Chart::lay_out(
+                &usage,
+                &cluster,
+                StackBy::Name,
+                stretch,
+                LABELS + 200.0,
+                140.0,
+            );
+            chart.unwrap().unread
+        };
+        let tall = 140.0 - AXIS;
+        assert_eq!(
+            lay_out(500, 2_000),
+            [
+                Rect {
+                    x: LABELS,
+                    y: 0.0,
+                    w: 50.0,
+                    h: tall
+                },
+                Rect {
+                    x: LABELS + 150.0,
+                    y: 0.0,
+                    w: 50.0,
+                    h: tall
+                },
+            ],
+            "a quarter either side"
+        );
+        assert_eq!(lay_out(1_000, 1_000), [], "covered");
+        assert_eq!(
+            lay_out(3_000, 1_000),
+            [Rect {
+                x: LABELS,
+                y: 0.0,
+                w: 200.0,
+                h: tall
+            }],
+            "all of it, once"
+        );
+    }
 
     #[test]
     fn a_chart_over_a_day_long_dates_its_midnights() {

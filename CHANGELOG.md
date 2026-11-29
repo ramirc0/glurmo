@@ -16,6 +16,7 @@ All notable changes to glurmo are listed here. The format follows [Keep a Change
 
 ### Fixed
 
+- A history chart moved past the history read so far shades that stretch until the history arrives. Before, it drew the stretch empty, as if the cluster had been idle.
 - A history chart longer than a day labels each midnight with its date. Before, a chart of a few days labeled only `00:00` and `12:00`, so its days could not be told apart.
 - The web view says `signed out, reload the page to sign in again` when a login in front of it has ended, in the header and in the history panel. Before, the history panel showed the browser's `TypeError: Failed to fetch`, and the header said the server was unreachable. A read that fails on the network now leads with `cannot reach the server`.
 

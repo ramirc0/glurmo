@@ -462,6 +462,9 @@ impl Dashboard {
         for rect in &chart.queue {
             scene.fill(*rect, 0., colors.drain);
         }
+        for rect in &chart.unread {
+            scene.fill(*rect, 0., colors.overlay);
+        }
         labels(
             &mut scene,
             &chart,

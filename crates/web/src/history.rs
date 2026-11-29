@@ -79,6 +79,10 @@ pub fn History(span: Span, stack: StackBy) -> impl IntoView {
             for rect in &chart.queue {
                 context.fill_rect(rect.x, rect.y, rect.w, rect.h);
             }
+            context.set_fill_style_str(&Rgb::of(&theme.ui.overlay).css());
+            for rect in &chart.unread {
+                context.fill_rect(rect.x, rect.y, rect.w, rect.h);
+            }
             axis(context, &chart, stretch.from, height, muted);
         });
     };
