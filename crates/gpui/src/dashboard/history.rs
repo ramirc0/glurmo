@@ -26,13 +26,6 @@ use crate::feed;
 use crate::field::{Edit, Field};
 use crate::scene::{Scene, length};
 
-/// How far back the chart looks unless the timeline picks a span, as the jobs layout's
-/// `History(span: Hours(24))` asks.
-pub const SPAN_S: i64 = DAY_S;
-
-/// The panel's height: twelve 20 px lines and its padding, as the web view sizes `Length(12)`.
-const HEIGHT: f32 = 12. * 20. + 2. * 6.;
-
 /// The width of the span field, about five characters of the controls' text.
 const SPAN_FIELD: f32 = 44.;
 
@@ -65,13 +58,19 @@ struct Spot {
 }
 
 impl Dashboard {
-    /// The history panel, with the chart's description and controls over it.
-    pub(super) fn history(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The history panel, its users stacked as `stack` says, with the chart's description and
+    /// controls over it.
+    pub(super) fn history(
+        &self,
+        stack: StackBy,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let view = cx.entity();
         let chart = canvas(
             {
                 let view = view.clone();
-                move |bounds, window, cx| view.read(cx).chart(bounds.size, window)
+                move |bounds, window, cx| view.read(cx).chart(bounds.size, stack, window)
             },
             move |bounds, scene: Scene, window, cx| {
                 scene.paint(bounds.origin, window, cx);
@@ -121,8 +120,7 @@ impl Dashboard {
         div()
             .flex()
             .flex_col()
-            .flex_none()
-            .h(px(HEIGHT))
+            .size_full()
             .px(px(12.))
             .py(px(6.))
             .rounded(px(8.))
@@ -221,7 +219,12 @@ impl Dashboard {
     pub fn read_usage(&mut self, settle: Duration, cx: &mut Context<Self>) {
         let http = cx.http_client();
         let server = self.server.clone();
-        let (span_s, end) = (self.timeline.span_s.unwrap_or(SPAN_S), self.timeline.end);
+        let (span_s, end) = (
+            self.timeline
+                .span_s
+                .unwrap_or_else(|| self.history_span_s()),
+            self.timeline.end,
+        );
         self.usage_read = Some(cx.spawn(async move |view, cx| {
             cx.background_executor().timer(settle).await;
             let usage = feed::usage(&*http, &server, span_s, end).await;
@@ -245,8 +248,12 @@ impl Dashboard {
     }
 
     /// Writes the chart's span in the span field.
-    fn show_span(&self, cx: &mut Context<Self>) {
-        let span = typed_span(self.timeline.span_s.unwrap_or(SPAN_S));
+    pub(super) fn show_span(&self, cx: &mut Context<Self>) {
+        let span = typed_span(
+            self.timeline
+                .span_s
+                .unwrap_or_else(|| self.history_span_s()),
+        );
         self.span.update(cx, |field, cx| field.set_text(span, cx));
     }
 
@@ -272,7 +279,7 @@ impl Dashboard {
     /// The stretch the chart shows, once usage has been read.
     fn shown(&self) -> Option<Stretch> {
         let usage = self.usage.as_ref().ok()?;
-        Some(self.timeline.stretch(SPAN_S, usage))
+        Some(self.timeline.stretch(self.history_span_s(), usage))
     }
 
     /// The moment at `spot`, held to the graph, and how many seconds before the chart's end it is.
@@ -370,7 +377,8 @@ impl Dashboard {
         let modifiers = event.modifiers;
         let timeline = if modifiers.shift || modifiers.control {
             let wheel = if y == 0.0 { x } else { y };
-            self.timeline.zoomed(SPAN_S, wheel, before_end_s, now)
+            self.timeline
+                .zoomed(self.history_span_s(), wheel, before_end_s, now)
         } else {
             let wheel = if x.abs() > y.abs() { x } else { y };
             let graph_w = f64::from(f32::from(spot.width)) - LABELS;
@@ -385,9 +393,9 @@ impl Dashboard {
         self.move_timeline(timeline, cx);
     }
 
-    /// The chart on a canvas of `size`, with the line under the pointer, the playhead, and a drag's
+    /// The chart on a canvas of `size`, its users stacked as `stack` says, with the line under the pointer, the playhead, and a drag's
     /// selection, or a note of why there is none.
-    fn chart(&self, size: Size<Pixels>, window: &Window) -> Scene {
+    fn chart(&self, size: Size<Pixels>, stack: StackBy, window: &Window) -> Scene {
         let mut scene = Scene::default();
         let (Some(theme), Some(colors), Some(coloring)) =
             (&self.theme, &self.colors, &self.coloring)
@@ -426,15 +434,9 @@ impl Dashboard {
             f64::from(f32::from(size.width)),
             f64::from(f32::from(size.height)),
         );
-        let stretch = self.timeline.stretch(SPAN_S, usage);
-        let Some(chart) = Chart::lay_out(
-            usage,
-            &self.cluster,
-            StackBy::default(),
-            stretch,
-            width,
-            height,
-        ) else {
+        let stretch = self.timeline.stretch(self.history_span_s(), usage);
+        let Some(chart) = Chart::lay_out(usage, &self.cluster, stack, stretch, width, height)
+        else {
             return scene;
         };
         for band in &chart.bands {
@@ -616,7 +618,7 @@ mod tests {
     #[test]
     fn the_busy_day_stacks_every_user_who_held_cores() {
         let (usage, cluster) = (fixtures::usage(), fixtures::busy().cluster);
-        let stretch = Timeline::default().stretch(SPAN_S, &usage);
+        let stretch = Timeline::default().stretch(DAY_S, &usage);
         let chart =
             Chart::lay_out(&usage, &cluster, StackBy::default(), stretch, 1576.0, 216.0).unwrap();
         let mut logins: Vec<_> = chart.bands.iter().map(|band| band.login).collect();
@@ -663,7 +665,7 @@ mod tests {
         cx.simulate_event(wheel(chart.center(), 1., Modifiers::none()));
         let panned = view.read_with(cx, |this, _| this.timeline);
         #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
-        let per_px = SPAN_S as f64 / (f64::from(f32::from(chart.size.width)) - LABELS);
+        let per_px = DAY_S as f64 / (f64::from(f32::from(chart.size.width)) - LABELS);
         #[expect(clippy::cast_possible_truncation, reason = "seconds fit in an i64")]
         let back = (20. * per_px) as i64;
         let panned_to = panned.end.expect("an end").0;

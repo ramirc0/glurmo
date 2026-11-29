@@ -3,15 +3,19 @@
 mod header;
 mod history;
 mod list;
+mod panes;
 mod replay;
 
+use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::rc::Rc;
+use std::time::Duration;
 
 #[cfg(test)]
 use glurmo_model::AttemptKey;
-use glurmo_model::chart::Timeline;
+use glurmo_model::chart::{DAY_S, Timeline};
 use glurmo_model::highlight::Highlight;
-use glurmo_model::layout::Grouping;
+use glurmo_model::layout::{Grouping, Layout};
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::SPEEDS;
 use glurmo_model::summary::node_groups;
@@ -30,6 +34,7 @@ use gpui::{
 };
 
 use crate::colors::Colors;
+use crate::feed;
 use crate::field::{Edit, Field};
 use crate::jobs::{Listing, Picks};
 use crate::scene::Scene;
@@ -66,10 +71,19 @@ pub enum News {
 /// The space around and between panels.
 const GAP: Pixels = px(8.);
 
+/// The size of the page's text.
+const TEXT: Pixels = px(13.);
+
 /// The whole window.
 pub struct Dashboard {
     /// The server's address, such as `http://127.0.0.1:8765`.
     server: String,
+    /// The server's layouts, by name.
+    layouts: BTreeMap<String, Layout>,
+    /// The name of the layout shown.
+    layout_name: String,
+    /// The theme and layouts, on their way.
+    library_read: Option<Task<()>>,
     name: String,
     cluster: Cluster,
     occupancy: Occupancies,
@@ -79,8 +93,8 @@ pub struct Dashboard {
     theme: Option<Theme>,
     colors: Option<Colors>,
     coloring: Option<Coloring>,
-    /// The tiles as last painted, and the panel size they fit.
-    scene: Option<(Size<Pixels>, Rc<Scene>)>,
+    /// The tiles as last painted, with the panel size they fit and how they group nodes.
+    scene: Option<(Size<Pixels>, Grouping, Rc<Scene>)>,
     /// The board's height while it overflows its panel.
     overflow: Option<Pixels>,
     tiles: ScrollHandle,
@@ -114,8 +128,8 @@ pub struct Dashboard {
 }
 
 impl Dashboard {
-    /// A view of the server at `server` with no cluster yet.
-    pub fn new(server: String, cx: &mut Context<Self>) -> Self {
+    /// A view of the server at `server` in the layout named `layout`, with no cluster yet.
+    pub fn new(server: String, layout: String, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| Field::new("user, job, name, node…", cx));
         cx.subscribe(&search, |this, field, edit, cx| {
             this.edit_search(&field, *edit, cx);
@@ -123,7 +137,7 @@ impl Dashboard {
         .detach();
         let span = cx.new(|cx| {
             let mut field = Field::new("span", cx);
-            field.set_text(typed_span(history::SPAN_S), cx);
+            field.set_text(typed_span(DAY_S), cx);
             field
         });
         cx.subscribe(&span, |this, field, edit, cx| {
@@ -132,6 +146,9 @@ impl Dashboard {
         .detach();
         Self {
             server,
+            layouts: BTreeMap::new(),
+            layout_name: layout,
+            library_read: None,
             name: String::new(),
             cluster: Cluster::default(),
             occupancy: Occupancies::new(),
@@ -166,6 +183,58 @@ impl Dashboard {
         self.colors = Some(Colors::of(&theme));
         self.theme = Some(theme);
         self.refresh();
+    }
+
+    /// Reads the default theme and the layouts from the server, in place of any read on its way.
+    pub fn read_library(&mut self, cx: &mut Context<Self>) {
+        let http = cx.http_client();
+        let server = self.server.clone();
+        self.library_read = Some(cx.spawn(async move |view, cx| {
+            feed::load_library(http, server, view, cx).await;
+        }));
+    }
+
+    /// Takes the server's `layouts`.
+    pub fn take_layouts(&mut self, layouts: BTreeMap<String, Layout>, cx: &mut Context<Self>) {
+        let span_s = self.history_span_s();
+        self.layouts = layouts;
+        self.relayout(span_s, cx);
+    }
+
+    /// Shows the layout named after the one shown, or the first after the last.
+    fn next_layout(&mut self, cx: &mut Context<Self>) {
+        let after = (Bound::Excluded(self.layout_name.as_str()), Bound::Unbounded);
+        let next = self.layouts.range::<str, _>(after).next();
+        let Some((name, _)) = next.or_else(|| self.layouts.first_key_value()) else {
+            return;
+        };
+        let span_s = self.history_span_s();
+        self.layout_name.clone_from(name);
+        self.relayout(span_s, cx);
+    }
+
+    /// Catches up with a change of layout, and reads usage again when the layout now looks back
+    /// further or less far than `span_s`.
+    fn relayout(&mut self, span_s: i64, cx: &mut Context<Self>) {
+        self.show_span(cx);
+        self.refresh();
+        if self.history_span_s() != span_s {
+            self.read_usage(Duration::ZERO, cx);
+        }
+        cx.notify();
+    }
+
+    /// The layout shown, once the server's layouts arrived and if one has its name.
+    fn layout(&self) -> Option<&Layout> {
+        self.layouts.get(&self.layout_name)
+    }
+
+    /// How far back the history panels look unless the timeline picks a span: the longest the layout
+    /// gives, else a day.
+    fn history_span_s(&self) -> i64 {
+        self.layout()
+            .and_then(|layout| layout.root.longest_history())
+            .unwrap_or(DAY_S)
     }
 
     /// Takes `login` as the user's, which the job list's `mine` chip keeps.
@@ -227,7 +296,7 @@ impl Dashboard {
         let used = self.usage.as_ref().map_or_else(
             |_| std::collections::HashMap::new(),
             |usage| {
-                let shown = self.timeline.stretch(history::SPAN_S, usage);
+                let shown = self.timeline.stretch(self.history_span_s(), usage);
                 usage.totals(shown.from, shown.from + shown.span_s)
             },
         );
@@ -240,16 +309,23 @@ impl Dashboard {
 
     /// The tiles fit to a panel of `panel` size, laid out again only when the cluster or the size
     /// changed. Asks for another render when the board starts or stops overflowing the panel.
-    fn scene(&mut self, panel: Size<Pixels>, window: &Window, cx: &mut Context<Self>) -> Rc<Scene> {
-        if let Some((size, scene)) = &self.scene
+    fn scene(
+        &mut self,
+        panel: Size<Pixels>,
+        group: Grouping,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Rc<Scene> {
+        if let Some((size, grouped, scene)) = &self.scene
             && *size == panel
+            && *grouped == group
         {
             return Rc::clone(scene);
         }
         let (Some(theme), Some(coloring)) = (&self.theme, &self.coloring) else {
             return Rc::default();
         };
-        let groups = node_groups(&self.cluster, Grouping::Hardware);
+        let groups = node_groups(&self.cluster, group);
         let board = Board::fit(
             &groups,
             f64::from(f32::from(panel.width)),
@@ -276,7 +352,7 @@ impl Dashboard {
             let view = cx.entity();
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
         }
-        self.scene = Some((panel, Rc::clone(&scene)));
+        self.scene = Some((panel, group, Rc::clone(&scene)));
         scene
     }
 
@@ -288,8 +364,8 @@ impl Dashboard {
             .scene
             .as_ref()
             .filter(|_| panel.contains(&pointer))
-            .and_then(|(size, _)| {
-                let groups = node_groups(&self.cluster, Grouping::Hardware);
+            .and_then(|(size, group, _)| {
+                let groups = node_groups(&self.cluster, *group);
                 let board_size = |length: Pixels| f64::from(f32::from(length));
                 let fitted = Board::fit(&groups, board_size(size.width), board_size(size.height));
                 let at = pointer - board;
@@ -332,8 +408,8 @@ impl Dashboard {
     /// draw no cores, so on them it is the first GPU a job holds.
     #[cfg(test)]
     pub fn a_held_core(&self) -> (Point<Pixels>, AttemptKey) {
-        let (panel, _) = self.scene.as_ref().expect("the tiles were painted");
-        let groups = node_groups(&self.cluster, Grouping::Hardware);
+        let (panel, group, _) = self.scene.as_ref().expect("the tiles were painted");
+        let groups = node_groups(&self.cluster, *group);
         let length = |length: Pixels| f64::from(f32::from(length));
         let board = Board::fit(&groups, length(panel.width), length(panel.height));
         let origin = self.tiles.bounds().origin;
@@ -362,9 +438,10 @@ impl Dashboard {
         (origin + middle, key)
     }
 
-    /// The tiles, on a canvas that fills the panel, or grows past it and scrolls when even the
-    /// smallest tiles overflow it. Moving the pointer over them lights what it is on.
-    fn tiles(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The tiles, nodes grouped as `group` says, on a canvas that fills the panel, or grows past it
+    /// and scrolls when even the smallest tiles overflow it. Moving the pointer over them lights what
+    /// it is on.
+    fn tiles(&self, group: Grouping, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let panel = self.tiles.clone();
         let board = canvas(
@@ -375,7 +452,7 @@ impl Dashboard {
                         width: bounds.size.width,
                         height: panel.bounds().size.height,
                     };
-                    view.update(cx, |this, cx| this.scene(visible, window, cx))
+                    view.update(cx, |this, cx| this.scene(visible, group, window, cx))
                 }
             },
             move |bounds, scene: Rc<Scene>, window, cx| {
@@ -394,8 +471,7 @@ impl Dashboard {
         .when_some(self.overflow, Styled::min_h);
         div()
             .id("tiles")
-            .flex_1()
-            .min_w_0()
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.tiles)
             .child(board)
@@ -415,23 +491,21 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// While a replay runs and no field holds focus, Escape goes back to live, 0 pauses, and 1 to 5
-    /// pick a speed.
+    /// While no field holds focus, `l` shows the next layout. While a replay runs, Escape goes back
+    /// to live, 0 pauses, and 1 to 5 pick a speed.
     fn press(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if self.replay.is_none()
-            || !self.page.is_focused(window)
-            || modifiers.control
-            || modifiers.alt
-            || modifiers.platform
+        if !self.page.is_focused(window) || modifiers.control || modifiers.alt || modifiers.platform
         {
             return;
         }
+        let replaying = self.replay.is_some();
         match keystroke.key.as_str() {
-            "escape" => self.live(cx),
-            "0" => self.play(None, cx),
-            key => {
+            "l" => self.next_layout(cx),
+            "escape" if replaying => self.live(cx),
+            "0" if replaying => self.play(None, cx),
+            key if replaying => {
                 let speed = key
                     .parse::<usize>()
                     .ok()
@@ -440,6 +514,7 @@ impl Dashboard {
                     self.play(Some(*speed), cx);
                 }
             }
+            _ => {}
         }
     }
 }
@@ -486,20 +561,9 @@ impl Render for Dashboard {
             .bg(colors.base)
             .text_color(colors.text)
             .font_family(colors.sans.clone())
-            .text_size(px(13.))
+            .text_size(TEXT)
             .p(GAP)
-            .gap(GAP)
-            .child(self.header(&colors))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(GAP)
-                    .child(self.tiles(cx))
-                    .child(self.jobs(&colors, window, cx)),
-            )
-            .child(self.history(&colors, cx))
+            .child(self.layout_view(&colors, window, cx))
             .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
 }

@@ -42,6 +42,7 @@ const FONTS: [&[u8]; 7] = [
 fn run(http: Arc<dyn HttpClient>, asked: Run) {
     let Run {
         server,
+        layout,
         me,
         at,
         speed,
@@ -64,11 +65,6 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
             cx.open_window(options, |_, cx| {
                 cx.new(|cx| {
                     let http = cx.http_client();
-                    cx.spawn({
-                        let (http, server) = (http.clone(), server.clone());
-                        async move |view, cx| feed::load_theme(http, server, view, cx).await
-                    })
-                    .detach();
                     cx.spawn(async move |view, cx| feed::watch_usage(view, cx).await)
                         .detach();
                     cx.spawn({
@@ -78,7 +74,8 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
                     .detach();
                     cx.spawn(async move |view, cx| keep_time(view, cx).await)
                         .detach();
-                    let mut view = Dashboard::new(server.clone(), cx);
+                    let mut view = Dashboard::new(server.clone(), layout.clone(), cx);
+                    view.read_library(cx);
                     if let Some(me) = me.clone() {
                         view.name_me(me);
                     }
@@ -116,11 +113,16 @@ fn add_fonts(cx: &mut App) {
         .expect("the embedded fonts load");
 }
 
+/// The layout shown unless one is named. It holds only panels the view draws.
+const DEFAULT_LAYOUT: &str = "jobs";
+
 /// How to run the view, as `--help` prints it.
-const USAGE: &str = "usage: glurmo-gpui [--me LOGIN] [--at TIME [--speed SPEED]] [SERVER]
+const USAGE: &str =
+    "usage: glurmo-gpui [--layout NAME] [--me LOGIN] [--at TIME [--speed SPEED]] [SERVER]
 
 Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a window.
 
+  --layout NAME  shows the server's layout NAME, by default jobs
   --me LOGIN     names you, which adds a chip for your jobs to the job list
   --at TIME      replays the cluster from TIME: seconds since 1970, 2026-11-14T22:50:00Z,
                  or 2026-11-14 17:50 in this system's time zone
@@ -144,6 +146,8 @@ enum Asked {
 struct Run {
     /// The server to follow.
     server: String,
+    /// The name of the layout to show.
+    layout: String,
     /// The user's login, if named.
     me: Option<Login>,
     /// A moment to replay from, in seconds since the epoch.
@@ -154,10 +158,11 @@ struct Run {
 
 /// What `arguments` ask for, or why they make no sense.
 fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
-    let (mut server, mut me, mut at, mut speed) = (None, None, None, None);
+    let (mut server, mut layout, mut me, mut at, mut speed) = (None, None, None, None, None);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-h" | "--help" => return Ok(Asked::Help),
+            "--layout" => layout = Some(arguments.next().ok_or("--layout needs a name")?),
             "--me" => me = Some(Login(arguments.next().ok_or("--me needs a login")?)),
             "--at" => {
                 let time = arguments.next().ok_or("--at needs a time")?;
@@ -179,6 +184,7 @@ fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
     let server = server.unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
     Ok(Asked::Run(Run {
         server: server.trim_end_matches('/').to_owned(),
+        layout: layout.unwrap_or_else(|| DEFAULT_LAYOUT.to_owned()),
         me,
         at,
         speed,
@@ -210,8 +216,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-        PlatformInput,
+        HeadlessAppContext, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, PlatformInput, WindowHandle,
     };
 
     use super::*;
@@ -222,6 +228,7 @@ mod tests {
         let run = |server: &str, me: Option<&str>| {
             Ok(Asked::Run(Run {
                 server: server.to_owned(),
+                layout: DEFAULT_LAYOUT.to_owned(),
                 me: me.map(|login| Login(login.to_owned())),
                 at: None,
                 speed: None,
@@ -269,8 +276,9 @@ mod tests {
 
     /// Renders the window offscreen and saves it as `target/shot.png`, then with the pointer on a
     /// held core as `target/shot-hover.png`, then on the history chart as `target/shot-chart.png`,
-    /// then a second into a replay at 60× from a click there as `target/shot-replay.png`. Run it on
-    /// a software Vulkan driver, so it claims no GPU: `just gpui-shot`.
+    /// then a second into a replay at 60× from a click there as `target/shot-replay.png`, then in the
+    /// web layout as `target/shot-web.png`. Run it on a software Vulkan driver, so it claims no GPU:
+    /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
     fn the_window_renders_offscreen() {
@@ -288,87 +296,85 @@ mod tests {
                 cx.new(fixtures::dashboard)
             })
             .unwrap();
-        cx.run_until_parked();
-        let shot = cx.capture_screenshot(window.into()).unwrap();
-        shot.save(concat!(env!("CARGO_MANIFEST_DIR"), "/target/shot.png"))
-            .unwrap();
+        let shot = save(&mut cx, window, "shot");
         let (core, _) = cx
             .update(|cx| window.read(cx).map(Dashboard::a_held_core))
             .unwrap();
-        let hover = MouseMoveEvent {
-            position: core,
-            pressed_button: None,
-            modifiers: Modifiers::none(),
+        let moved = |position| {
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            })
         };
-        cx.update_window(window.into(), |_, window, cx| {
-            window.dispatch_event(PlatformInput::MouseMove(hover), cx)
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.capture_screenshot(window.into())
-            .unwrap()
-            .save(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/target/shot-hover.png"
-            ))
-            .unwrap();
-        let on_chart = MouseMoveEvent {
-            position: gpui::point(px(1480.), px(900.)),
-            pressed_button: None,
-            modifiers: Modifiers::none(),
-        };
-        cx.update_window(window.into(), |_, window, cx| {
-            window.dispatch_event(PlatformInput::MouseMove(on_chart), cx)
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.capture_screenshot(window.into())
-            .unwrap()
-            .save(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/target/shot-chart.png"
-            ))
-            .unwrap();
+        send(&mut cx, window, [moved(core)]);
+        save(&mut cx, window, "shot-hover");
+        let on_chart = gpui::point(px(1480.), px(900.));
+        send(&mut cx, window, [moved(on_chart)]);
+        save(&mut cx, window, "shot-chart");
         cx.update(fixtures::serve_the_past);
         let click = [
             PlatformInput::MouseDown(MouseDownEvent {
                 button: MouseButton::Left,
-                position: gpui::point(px(1480.), px(900.)),
+                position: on_chart,
                 modifiers: Modifiers::none(),
                 click_count: 1,
                 first_mouse: false,
             }),
             PlatformInput::MouseUp(MouseUpEvent {
                 button: MouseButton::Left,
-                position: gpui::point(px(1480.), px(900.)),
+                position: on_chart,
                 modifiers: Modifiers::none(),
                 click_count: 1,
             }),
         ];
-        for input in click {
-            cx.update_window(window.into(), |_, window, cx| {
-                window.dispatch_event(input, cx)
-            })
-            .unwrap();
-        }
-        cx.run_until_parked();
+        send(&mut cx, window, click);
         cx.update(|cx| window.update(cx, |view, _, cx| view.play(Some(60), cx)))
             .unwrap();
         for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(16));
             cx.run_until_parked();
         }
-        cx.capture_screenshot(window.into())
-            .unwrap()
-            .save(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/target/shot-replay.png"
-            ))
-            .unwrap();
+        save(&mut cx, window, "shot-replay");
+        let l = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse("l").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        send(&mut cx, window, [l.clone(), l.clone(), l]);
+        save(&mut cx, window, "shot-web");
         let background = *shot.get_pixel(10, 10);
         assert!(
             shot.pixels().any(|pixel| *pixel != background),
             "the screenshot is blank"
         );
+    }
+
+    /// Hands `inputs` to `window` in turn, and lets it settle.
+    fn send(
+        cx: &mut HeadlessAppContext,
+        window: WindowHandle<Dashboard>,
+        inputs: impl IntoIterator<Item = PlatformInput>,
+    ) {
+        for input in inputs {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(input, cx)
+            })
+            .unwrap();
+        }
+        cx.run_until_parked();
+    }
+
+    /// Lets `window` settle, then saves it as `target/NAME.png` and hands the image back.
+    fn save(
+        cx: &mut HeadlessAppContext,
+        window: WindowHandle<Dashboard>,
+        name: &str,
+    ) -> image::RgbaImage {
+        cx.run_until_parked();
+        let shot = cx.capture_screenshot(window.into()).unwrap();
+        shot.save(format!("{}/target/{name}.png", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        shot
     }
 }

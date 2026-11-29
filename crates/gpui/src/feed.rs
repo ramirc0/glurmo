@@ -1,5 +1,6 @@
 //! Where the view gets the cluster from: a glurmo server's stream, read through gpui's HTTP client.
 
+use std::collections::BTreeMap;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +9,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use futures::AsyncReadExt;
 use futures::future::{Either, select};
 use glurmo_model::UnixTime;
+use glurmo_model::layout::Layout;
 use glurmo_model::sse::SseReader;
 use glurmo_model::theme::{DEFAULT_THEME, Theme};
 use glurmo_model::usage::{Step, Usage};
@@ -99,6 +101,7 @@ async fn read_stream(
                 "delta" => news.push(News::Delta(
                     serde_json::from_str(&event.data).context("bad delta")?,
                 )),
+                "library" => view.update(cx, Dashboard::read_library)?,
                 _ => {}
             }
         }
@@ -111,24 +114,32 @@ async fn read_stream(
     }
 }
 
-/// Reads the default theme from the server at `base` into `view`, trying again until it arrives.
-pub async fn load_theme(
+/// Reads the default theme and the layouts from the server at `base` into `view`, trying again until
+/// both arrive.
+pub async fn load_library(
     http: Arc<dyn HttpClient>,
     base: String,
     view: WeakEntity<Dashboard>,
     cx: &mut AsyncApp,
 ) {
-    let url = format!("{base}/api/themes/{DEFAULT_THEME}");
+    let theme = format!("{base}/api/themes/{DEFAULT_THEME}");
+    let layouts = format!("{base}/api/layouts");
     loop {
-        match read_json::<Theme>(&*http, &url).await {
-            Ok(theme) => {
+        let read = futures::future::try_join(
+            read_json::<Theme>(&*http, &theme),
+            read_json::<BTreeMap<String, Layout>>(&*http, &layouts),
+        )
+        .await;
+        match read {
+            Ok((theme, layouts)) => {
                 let _ = view.update(cx, |view, cx| {
                     view.take_theme(theme);
+                    view.take_layouts(layouts, cx);
                     cx.notify();
                 });
                 return;
             }
-            Err(error) => log::warn!("cannot read the theme at {url}: {error:#}"),
+            Err(error) => log::warn!("cannot read the theme and layouts from {base}: {error:#}"),
         }
         cx.background_executor().timer(RETRY).await;
     }

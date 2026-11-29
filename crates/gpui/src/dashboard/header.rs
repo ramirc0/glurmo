@@ -63,7 +63,7 @@ impl Dashboard {
         let fill = |slot: usize| colors.users.get(slot).copied().unwrap_or(colors.text);
         div()
             .flex()
-            .flex_none()
+            .size_full()
             .items_center()
             .gap(px(36.))
             .px(px(16.))
