@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use glurmo_model::highlight::Highlight;
 use glurmo_model::jobs::Phase;
+use glurmo_model::layout::Pane;
 use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, IntoElement, Stateful, Window, div, font,
     prelude::*, px, uniform_list,
@@ -23,11 +24,21 @@ const TEXT: f32 = 12.5;
 /// The width of the search field, about 24 characters of the controls' text.
 const SEARCH: f32 = 160.;
 
+/// Whether `pane` holds a job list.
+fn holds_jobs(pane: &Pane) -> bool {
+    match pane {
+        Pane::Split(_, children) => children.iter().any(|(_, child)| holds_jobs(child)),
+        Pane::Jobs => true,
+        _ => false,
+    }
+}
+
 impl Dashboard {
-    /// Lists the jobs again, as the picks ask.
+    /// Lists the jobs again, as the picks ask, while the layout shows them.
     pub(super) fn relist(&mut self) {
+        let shown = self.layout().is_some_and(|layout| holds_jobs(&layout.root));
         self.listing = match (&self.theme, &self.coloring) {
-            (Some(theme), Some(coloring)) => {
+            (Some(theme), Some(coloring)) if shown => {
                 Listing::of(&self.cluster, &self.picks, theme, coloring)
             }
             _ => Listing::default(),

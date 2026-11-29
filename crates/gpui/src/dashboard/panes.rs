@@ -213,6 +213,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn jobs_are_listed_only_while_a_layout_shows_them(cx: &mut TestAppContext) {
+        let (view, cx) = window(cx);
+        let listed = |view: &Entity<Dashboard>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| this.listing.lines.len())
+        };
+        assert!(listed(&view, cx) > 0, "the jobs layout lists them");
+        cx.simulate_keystrokes("l");
+        assert_eq!(shown(&view, cx), "tui");
+        assert_eq!(listed(&view, cx), 0, "tui has no job list");
+        cx.simulate_keystrokes("l l l");
+        assert!(listed(&view, cx) > 0, "back to jobs");
+    }
+
+    #[gpui::test]
     fn a_layout_sets_how_tiles_group_and_how_far_back_history_looks(cx: &mut TestAppContext) {
         let (view, cx) = window(cx);
         let week = Pane::History {
