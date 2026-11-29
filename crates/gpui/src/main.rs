@@ -113,8 +113,8 @@ fn add_fonts(cx: &mut App) {
         .expect("the embedded fonts load");
 }
 
-/// The layout shown unless one is named. It holds only panels the view draws.
-const DEFAULT_LAYOUT: &str = "jobs";
+/// The layout shown unless one is named, as in the web view.
+const DEFAULT_LAYOUT: &str = "web";
 
 /// How to run the view, as `--help` prints it.
 const USAGE: &str =
@@ -122,8 +122,8 @@ const USAGE: &str =
 
 Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a window.
 
-  --layout NAME  shows the server's layout NAME, by default jobs
-  --me LOGIN     names you, which adds a chip for your jobs to the job list
+  --layout NAME  shows the server's layout NAME, by default web
+  --me LOGIN     names you in the users panel, your jobs and the job list's mine chip
   --at TIME      replays the cluster from TIME: seconds since 1970, 2026-11-14T22:50:00Z,
                  or 2026-11-14 17:50 in this system's time zone
   --speed SPEED  plays the replay at SPEED seconds of history per second, else paused
