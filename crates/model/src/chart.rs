@@ -22,6 +22,8 @@ const LABEL_EVERY_S: [i64; 14] = [
     1_209_600, 2_592_000,
 ];
 const LABEL_GAP: f64 = 90.0;
+/// Closer than this to the canvas's right edge, the hover line's time goes left of the line.
+pub const FLIP: f64 = 170.0;
 /// A day. Ticks this far apart or more label the date rather than the time.
 pub const DAY_S: i64 = 86_400;
 
@@ -296,5 +298,35 @@ impl<'a> Chart<'a> {
     /// ```
     pub fn right(&self) -> f64 {
         LABELS + self.graph_w
+    }
+
+    /// The moment at `x` across the canvas, or `None` off the graph's sides.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::chart::{Chart, LABELS, Stretch};
+    /// use glurmo_model::layout::StackBy;
+    /// use glurmo_model::usage::Usage;
+    /// use glurmo_model::{Cluster, UnixTime};
+    ///
+    /// let (usage, cluster) = (Usage::default(), Cluster::default());
+    /// let stretch = Stretch { from: 1_000, span_s: 600 };
+    /// let chart =
+    ///     Chart::lay_out(&usage, &cluster, StackBy::Name, stretch, LABELS + 600.0, 140.0).unwrap();
+    /// assert_eq!(chart.moment(LABELS + 150.0), Some(UnixTime(1_150)));
+    /// assert_eq!(chart.moment(LABELS - 1.0), None);
+    /// assert_eq!(chart.moment(chart.right() + 1.0), None);
+    /// ```
+    pub fn moment(&self, x: f64) -> Option<UnixTime> {
+        let across = (x - LABELS) / self.graph_w;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            reason = "seconds fit in an f64 and back"
+        )]
+        (0.0..=1.0).contains(&across).then(|| {
+            UnixTime(self.stretch.from + (across * self.stretch.span_s as f64).round() as i64)
+        })
     }
 }

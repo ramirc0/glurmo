@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use glurmo_model::chart::{Band, COLUMN, Chart, DAY_S, LABELS, QUEUE, Stretch};
+use glurmo_model::chart::{Band, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, Stretch};
 use glurmo_model::layout::{Span, StackBy};
 use glurmo_model::units::thousands;
 use glurmo_model::usage::Usage;
@@ -23,8 +23,6 @@ const SPANS_S: (i64, i64) = (3_600, 90 * 86_400);
 const DRAG_PX: f64 = 4.0;
 /// How much one pixel of wheel zooms.
 const ZOOM_PER_PX: f64 = 0.002;
-/// Closer than this to the right edge, the cursor's time goes left of its line.
-const FLIP_PX: f64 = 170.0;
 /// A click this close to now goes back to live rather than replaying.
 const NEAR_NOW_S: f64 = 60.0;
 
@@ -142,7 +140,7 @@ fn Scrub(span_s: Signal<i64>, children: Children) -> impl IntoView {
                 .map(|spot| Hover {
                     x: spot.x,
                     at: moment(state, spot),
-                    flip: spot.room < FLIP_PX,
+                    flip: spot.room < FLIP,
                 }),
         );
         let (Some(mut held), Some(spot)) = (press.get_value(), spot) else {
