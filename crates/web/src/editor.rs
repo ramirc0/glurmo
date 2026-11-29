@@ -7,13 +7,14 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
+use glurmo_model::layout::Path;
+
 use crate::builder::LayoutPanel;
 use crate::feed;
 use crate::palette_editor::PalettePanel;
 use crate::shelf::Shelf;
 use crate::state::State;
 use crate::theme_editor::ThemePanel;
-use crate::tree::Path;
 
 /// Which half of the editor shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

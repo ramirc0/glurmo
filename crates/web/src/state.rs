@@ -7,10 +7,9 @@ use leptos::prelude::*;
 
 use crate::feed::Unread;
 use crate::replay::Engine;
-use crate::tree::Path;
 use glurmo_model::chart::Timeline;
 use glurmo_model::highlight::Highlight;
-use glurmo_model::layout::Layout;
+use glurmo_model::layout::{Layout, Path};
 use glurmo_model::library::pick;
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::Playhead;

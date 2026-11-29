@@ -1,14 +1,14 @@
 //! The panel builder: covers to pick panels by and drag them onto each other to swap them, grips to
 //! resize panes by, and the sidebar half that edits the picked pane.
 
-use glurmo_model::layout::{Direction, Grouping, Pane, QueueBy, Size, Span, StackBy};
+use glurmo_model::layout::{Direction, Grouping, Pane, Path, QueueBy, Size, Span, StackBy};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, PointerEvent};
 
 use crate::editor::Editor;
 use crate::state::State;
-use crate::tree::{self, Path, at, at_mut, dragged, size_mut};
+use crate::tree::{self, dragged, size_mut};
 
 /// Every panel, with the options a new one starts with.
 const PANELS: [Pane; 12] = [
@@ -183,7 +183,7 @@ pub fn Grip(split: Path, gap: usize, direction: Direction) -> impl IntoView {
         }
         edit(state, |root| {
             let path = split.get_value();
-            if let Some(Pane::Split(_, children)) = at_mut(root, &path) {
+            if let Some(Pane::Split(_, children)) = root.at_mut(&path) {
                 let sizes: Vec<Size> = children.iter().map(|(size, _)| *size).collect();
                 let resized = dragged(&sizes, gap, &drag.before, &after);
                 for ((size, _), new) in children.iter_mut().zip(resized) {
@@ -227,7 +227,7 @@ pub fn LayoutPanel() -> impl IntoView {
     let picked = Memo::new(move |_| {
         let path = editor.picked.get();
         state.draft_layout.with(|draft| {
-            let pane = at(&draft.as_ref()?.root, &path)?;
+            let pane = draft.as_ref()?.root.at(&path)?;
             Some(Picked {
                 kind: pane.kind(),
                 path,
@@ -294,7 +294,7 @@ fn PaneControls(picked: Picked) -> impl IntoView {
         state.draft_layout.with(|draft| {
             draft
                 .as_ref()
-                .and_then(|layout| path.with_value(|path| at(&layout.root, path).cloned()))
+                .and_then(|layout| path.with_value(|path| layout.root.at(path).cloned()))
         })
     };
     let lineage = picked
@@ -307,7 +307,7 @@ fn PaneControls(picked: Picked) -> impl IntoView {
             let name = move || {
                 state.draft_layout.with(|draft| {
                     draft.as_ref().and_then(|layout| {
-                        shown.with_value(|step| at(&layout.root, step).map(Pane::label))
+                        shown.with_value(|step| layout.root.at(step).map(Pane::label))
                     })
                 })
             };
@@ -432,7 +432,7 @@ fn DirectionControl(path: Path) -> impl IntoView {
     let running = move || {
         state.draft_layout.with(|draft| {
             draft.as_ref().and_then(
-                |layout| match path.with_value(|path| at(&layout.root, path)) {
+                |layout| match path.with_value(|path| layout.root.at(path)) {
                     Some(Pane::Split(direction, _)) => Some(*direction),
                     _ => None,
                 },
@@ -445,7 +445,7 @@ fn DirectionControl(path: Path) -> impl IntoView {
             _ => Direction::Vertical,
         };
         edit(state, |root| {
-            if let Some(Pane::Split(running, _)) = path.with_value(|path| at_mut(root, path)) {
+            if let Some(Pane::Split(running, _)) = path.with_value(|path| root.at_mut(path)) {
                 *running = direction;
             }
         });
@@ -475,7 +475,7 @@ fn PanelControl(
     let path = StoredValue::new(path);
     let replace = move |new: Pane| {
         edit(state, |root| {
-            if let Some(pane) = path.with_value(|path| at_mut(root, path)) {
+            if let Some(pane) = path.with_value(|path| root.at_mut(path)) {
                 *pane = new;
             }
         });

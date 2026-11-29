@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use glurmo_model::highlight::Highlight;
+use glurmo_model::layout::Path;
 use glurmo_model::library::after;
 use glurmo_model::summary::holdings;
 use leptos::prelude::*;
@@ -38,7 +39,6 @@ use wasm_bindgen::JsCast;
 use editor::{Editor, Sidebar};
 use settings::Settings;
 use state::{Address, State};
-use tree::Path;
 
 /// How long a wall display highlights each user.
 const HIGHLIGHT_EVERY: Duration = Duration::from_secs(8);
@@ -146,7 +146,7 @@ fn App() -> impl IntoView {
                     let filled = state
                         .filled
                         .get()
-                        .and_then(|path| Some((tree::at(&root, &path)?.clone(), path)));
+                        .and_then(|path| Some((root.at(&path)?.clone(), path)));
                     Some(match filled {
                         Some((pane, path)) => pane::pane(pane, path, false),
                         None => pane::pane(root, Path::root(), editing),

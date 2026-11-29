@@ -21,6 +21,95 @@ pub struct Layout {
     pub root: Pane,
 }
 
+/// Where a pane sits in a split tree: the index of each split's child on the way down from the root.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::layout::Path;
+///
+/// let path = Path::root().child(1).child(0);
+/// assert_eq!(path.parent(), Some((Path::root().child(1), 0)));
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Path(Vec<usize>);
+
+impl Path {
+    /// The root pane.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Path;
+    ///
+    /// assert_eq!(Path::root().parent(), None);
+    /// ```
+    pub fn root() -> Self {
+        Self::default()
+    }
+
+    /// The `index`th child of the split here.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Path;
+    ///
+    /// assert_ne!(Path::root().child(0), Path::root());
+    /// ```
+    #[must_use]
+    pub fn child(&self, index: usize) -> Self {
+        let mut steps = self.0.clone();
+        steps.push(index);
+        Self(steps)
+    }
+
+    /// The split this pane sits in and its index there, or `None` for the root.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Path;
+    ///
+    /// assert_eq!(Path::root().child(2).parent(), Some((Path::root(), 2)));
+    /// ```
+    pub fn parent(&self) -> Option<(Self, usize)> {
+        let (&last, rest) = self.0.split_last()?;
+        Some((Self(rest.to_vec()), last))
+    }
+
+    /// Every pane from the root down to this one, this one last.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Path;
+    ///
+    /// let path = Path::root().child(1);
+    /// assert_eq!(path.lineage(), [Path::root(), path]);
+    /// ```
+    pub fn lineage(&self) -> Vec<Self> {
+        (0..=self.0.len())
+            .map(|depth| Self(self.0[..depth].to_vec()))
+            .collect()
+    }
+
+    /// Whether `other` is this pane or inside it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Path;
+    ///
+    /// let split = Path::root().child(1);
+    /// assert!(split.holds(&split.child(0)));
+    /// assert!(!split.holds(&Path::root()));
+    /// ```
+    pub fn holds(&self, other: &Self) -> bool {
+        other.0.starts_with(&self.0)
+    }
+}
+
 /// A split into sized panes, or one panel.
 ///
 /// # Examples
@@ -79,6 +168,42 @@ pub enum Pane {
 }
 
 impl Pane {
+    /// The pane at `path` inside this one, or `None` when the path leads nowhere.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path, Size};
+    ///
+    /// let root = Pane::Split(Direction::Vertical, vec![(Size::Length(1), Pane::Header), (Size::Fill(1), Pane::Users)]);
+    /// assert_eq!(root.at(&Path::root().child(1)), Some(&Pane::Users));
+    /// assert_eq!(root.at(&Path::root().child(1).child(0)), None, "a panel has no children");
+    /// ```
+    pub fn at(&self, path: &Path) -> Option<&Self> {
+        path.0.iter().try_fold(self, |pane, &index| match pane {
+            Self::Split(_, children) => children.get(index).map(|(_, child)| child),
+            _ => None,
+        })
+    }
+
+    /// The pane at `path` inside this one, to change, or `None` when the path leads nowhere.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path, Size};
+    ///
+    /// let mut root = Pane::Split(Direction::Vertical, vec![(Size::Fill(1), Pane::Header)]);
+    /// *root.at_mut(&Path::root().child(0)).unwrap() = Pane::Keys;
+    /// assert_eq!(root.at(&Path::root().child(0)), Some(&Pane::Keys));
+    /// ```
+    pub fn at_mut(&mut self, path: &Path) -> Option<&mut Self> {
+        path.0.iter().try_fold(self, |pane, &index| match pane {
+            Self::Split(_, children) => children.get_mut(index).map(|(_, child)| child),
+            _ => None,
+        })
+    }
+
     /// The kind of pane, as layout files name it.
     ///
     /// # Examples

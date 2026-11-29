@@ -1,63 +1,11 @@
 //! Edits to a layout's split tree, for the panel builder.
 
-use glurmo_model::layout::{Direction, Pane, Size};
-
-/// Where a pane sits in a tree: the index of each split's child on the way down from the root.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Path(Vec<usize>);
-
-impl Path {
-    /// The root pane.
-    pub fn root() -> Self {
-        Self::default()
-    }
-
-    /// The `index`th child of the split here.
-    pub fn child(&self, index: usize) -> Self {
-        let mut steps = self.0.clone();
-        steps.push(index);
-        Self(steps)
-    }
-
-    /// The split this pane sits in and its index there, or `None` for the root.
-    pub fn parent(&self) -> Option<(Self, usize)> {
-        let (&last, rest) = self.0.split_last()?;
-        Some((Self(rest.to_vec()), last))
-    }
-
-    /// Every pane from the root down to this one, this one last.
-    pub fn lineage(&self) -> Vec<Self> {
-        (0..=self.0.len())
-            .map(|depth| Self(self.0[..depth].to_vec()))
-            .collect()
-    }
-
-    /// Whether `other` is this pane or inside it.
-    pub fn holds(&self, other: &Self) -> bool {
-        other.0.starts_with(&self.0)
-    }
-}
-
-/// The pane at `path`.
-pub fn at<'a>(root: &'a Pane, path: &Path) -> Option<&'a Pane> {
-    path.0.iter().try_fold(root, |pane, &index| match pane {
-        Pane::Split(_, children) => children.get(index).map(|(_, child)| child),
-        _ => None,
-    })
-}
-
-/// The pane at `path`, to change.
-pub fn at_mut<'a>(root: &'a mut Pane, path: &Path) -> Option<&'a mut Pane> {
-    path.0.iter().try_fold(root, |pane, &index| match pane {
-        Pane::Split(_, children) => children.get_mut(index).map(|(_, child)| child),
-        _ => None,
-    })
-}
+use glurmo_model::layout::{Direction, Pane, Path, Size};
 
 /// The size of the pane at `path` in its split. The root has none.
 pub fn size(root: &Pane, path: &Path) -> Option<Size> {
     let (parent, index) = path.parent()?;
-    match at(root, &parent)? {
+    match root.at(&parent)? {
         Pane::Split(_, children) => children.get(index).map(|(size, _)| *size),
         _ => None,
     }
@@ -66,7 +14,7 @@ pub fn size(root: &Pane, path: &Path) -> Option<Size> {
 /// The size of the pane at `path` in its split, to change. The root has none.
 pub fn size_mut<'a>(root: &'a mut Pane, path: &Path) -> Option<&'a mut Size> {
     let (parent, index) = path.parent()?;
-    match at_mut(root, &parent)? {
+    match root.at_mut(&parent)? {
         Pane::Split(_, children) => children.get_mut(index).map(|(size, _)| size),
         _ => None,
     }
@@ -76,14 +24,14 @@ pub fn size_mut<'a>(root: &'a mut Pane, path: &Path) -> Option<&'a mut Size> {
 /// split already running that way gains a pane; otherwise the pane becomes a split of two.
 pub fn split(root: &mut Pane, path: &Path, direction: Direction) -> Option<Path> {
     if let Some((parent, index)) = path.parent()
-        && let Some(Pane::Split(running, children)) = at_mut(root, &parent)
+        && let Some(Pane::Split(running, children)) = root.at_mut(&parent)
         && *running == direction
     {
         let copy = children.get(index)?.1.clone();
         children.insert(index + 1, (Size::Fill(1), copy));
         return Some(parent.child(index + 1));
     }
-    let pane = at_mut(root, path)?;
+    let pane = root.at_mut(path)?;
     let copy = pane.clone();
     *pane = Pane::Split(
         direction,
@@ -96,7 +44,7 @@ pub fn split(root: &mut Pane, path: &Path, direction: Direction) -> Option<Path>
 /// pane gives way to that pane. The root stays.
 pub fn remove(root: &mut Pane, path: &Path) -> Option<Path> {
     let (parent, index) = path.parent()?;
-    let split = at_mut(root, &parent)?;
+    let split = root.at_mut(&parent)?;
     let Pane::Split(_, children) = split else {
         return None;
     };
@@ -117,13 +65,13 @@ pub fn swap(root: &mut Pane, a: &Path, b: &Path) -> bool {
     if a.holds(b) || b.holds(a) {
         return false;
     }
-    let (Some(first), Some(second)) = (at(root, a).cloned(), at(root, b).cloned()) else {
+    let (Some(first), Some(second)) = (root.at(a).cloned(), root.at(b).cloned()) else {
         return false;
     };
-    if let Some(pane) = at_mut(root, a) {
+    if let Some(pane) = root.at_mut(a) {
         *pane = second;
     }
-    if let Some(pane) = at_mut(root, b) {
+    if let Some(pane) = root.at_mut(b) {
         *pane = first;
     }
     true
@@ -221,15 +169,17 @@ mod tests {
     }
 
     fn path(steps: &[usize]) -> Path {
-        Path(steps.to_vec())
+        steps
+            .iter()
+            .fold(Path::root(), |path, &index| path.child(index))
     }
 
     #[test]
     fn paths_find_panes_and_their_sizes() {
         let mut root = tree();
-        assert_eq!(at(&root, &path(&[1, 1, 1])), Some(&Pane::Ticker));
-        assert_eq!(at(&root, &path(&[0, 0])), None, "a panel has no children");
-        assert_eq!(at(&root, &path(&[5])), None);
+        assert_eq!(root.at(&path(&[1, 1, 1])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&path(&[0, 0])), None, "a panel has no children");
+        assert_eq!(root.at(&path(&[5])), None);
         assert_eq!(
             size_mut(&mut root, &path(&[1, 0])),
             Some(&mut Size::Percentage(70))
@@ -249,8 +199,8 @@ mod tests {
         let mut root = tree();
         let copy = split(&mut root, &path(&[1, 1, 0]), Direction::Vertical).unwrap();
         assert_eq!(copy, path(&[1, 1, 1]));
-        assert_eq!(at(&root, &copy), Some(&Pane::Users));
-        assert_eq!(at(&root, &path(&[1, 1, 2])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&copy), Some(&Pane::Users));
+        assert_eq!(root.at(&path(&[1, 1, 2])), Some(&Pane::Ticker));
         assert_eq!(size_mut(&mut root, &copy), Some(&mut Size::Fill(1)));
     }
 
@@ -260,8 +210,8 @@ mod tests {
         let copy = split(&mut root, &path(&[0]), Direction::Horizontal).unwrap();
         assert_eq!(copy, path(&[0, 1]));
         assert_eq!(size_mut(&mut root, &path(&[0])), Some(&mut Size::Length(2)));
-        assert_eq!(at(&root, &path(&[0, 0])), Some(&Pane::Header));
-        assert_eq!(at(&root, &copy), Some(&Pane::Header));
+        assert_eq!(root.at(&path(&[0, 0])), Some(&Pane::Header));
+        assert_eq!(root.at(&copy), Some(&Pane::Header));
     }
 
     #[test]
@@ -276,7 +226,7 @@ mod tests {
     fn removing_one_of_two_leaves_the_other_in_the_parents_slot() {
         let mut root = tree();
         assert_eq!(remove(&mut root, &path(&[1, 1, 0])), Some(path(&[1, 1])));
-        assert_eq!(at(&root, &path(&[1, 1])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&path(&[1, 1])), Some(&Pane::Ticker));
         assert_eq!(
             size_mut(&mut root, &path(&[1, 1])),
             Some(&mut Size::Fill(1))
@@ -289,16 +239,16 @@ mod tests {
         let mut root = tree();
         split(&mut root, &path(&[1, 1, 0]), Direction::Vertical);
         remove(&mut root, &path(&[1, 1, 0]));
-        assert_eq!(at(&root, &path(&[1, 1, 0])), Some(&Pane::Users));
-        assert_eq!(at(&root, &path(&[1, 1, 1])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&path(&[1, 1, 0])), Some(&Pane::Users));
+        assert_eq!(root.at(&path(&[1, 1, 1])), Some(&Pane::Ticker));
     }
 
     #[test]
     fn swapping_moves_panes_between_slots_but_not_into_themselves() {
         let mut root = tree();
         assert!(swap(&mut root, &path(&[0]), &path(&[1, 1, 1])));
-        assert_eq!(at(&root, &path(&[0])), Some(&Pane::Ticker));
-        assert_eq!(at(&root, &path(&[1, 1, 1])), Some(&Pane::Header));
+        assert_eq!(root.at(&path(&[0])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&path(&[1, 1, 1])), Some(&Pane::Header));
         assert_eq!(size_mut(&mut root, &path(&[0])), Some(&mut Size::Length(2)));
         let before = root.clone();
         assert!(!swap(&mut root, &path(&[1]), &path(&[1, 0])));

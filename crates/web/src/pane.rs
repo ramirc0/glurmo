@@ -2,7 +2,7 @@
 //! the stage with it. While the editor is open, each panel wears a cover to pick and drag it by, and
 //! each gap between panes a grip to resize them by.
 
-use glurmo_model::layout::{Direction, Pane, Size};
+use glurmo_model::layout::{Direction, Pane, Path, Size};
 use leptos::prelude::*;
 
 use crate::builder::{Cover, Grip};
@@ -11,7 +11,6 @@ use crate::jobs::Jobs;
 use crate::panels::{Groups, Header, Keys, Mine, Nodes, Partitions, Queue, Ticker, Users};
 use crate::state::State;
 use crate::tiles::Tiles;
-use crate::tree::Path;
 
 /// The view of `pane`, at `path` in its layout, and everything inside it.
 pub fn pane(pane: Pane, path: Path, editing: bool) -> AnyView {
