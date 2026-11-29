@@ -1,13 +1,11 @@
 //! The header: the cluster and the time, the cores and GPUs held, the job counts, and any trouble.
 
-use glurmo_model::UnixTime;
 use glurmo_model::summary::{self, Tally};
 use glurmo_model::units::{percent, since, thousands};
 use gpui::{Div, FontWeight, IntoElement, Rgba, div, prelude::*, px, relative};
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use super::{Dashboard, Link};
+use crate::clock::clock;
 use crate::colors::Colors;
 
 /// The height of each of the two lines that the header's columns hold.
@@ -156,21 +154,10 @@ fn held(tally: Tally, fill: Rgba, colors: &Colors) -> Div {
         .child(bar)
 }
 
-/// `at` in the system's time zone, as `Sat 14 Nov 14:05:09`.
-fn clock(at: UnixTime) -> String {
-    Timestamp::from_second(at.0).map_or_else(
-        |_| String::new(),
-        |time| {
-            time.to_zoned_datetime(TimeZone::system())
-                .strftime("%a %-d %b %H:%M:%S")
-                .to_string()
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use glurmo_model::UnixTime;
+
     use crate::fixtures;
 
     #[test]

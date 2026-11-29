@@ -12,7 +12,7 @@ use gpui::{
     TextAlign, TextRun, Window, WindowTextSystem, font, point, px, quad, size,
 };
 
-use crate::colors::{fade, rgba};
+use crate::colors::{fade, painted, rgba};
 
 /// What the board paints, worked out once per change and size rather than once per frame, with
 /// places measured from the board's top left.
@@ -189,10 +189,8 @@ impl Ink<'_> {
             Owner::Attempt(key) => self.cluster.running.get(&key).map_or_else(
                 || rgba(&self.theme.ui.muted),
                 |running| {
-                    self.coloring
-                        .core(&running.attempt, self.now())
-                        .or(self.coloring.rest())
-                        .map_or_else(|| rgba(&self.theme.rest()), rgba)
+                    let color = self.coloring.core(&running.attempt, self.now());
+                    painted(self.theme, self.coloring, color)
                 },
             ),
             Owner::Hidden => rgba(&self.theme.ui.muted),

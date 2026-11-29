@@ -1,5 +1,6 @@
 //! A theme's colors as gpui draws them, parsed once rather than on every frame.
 
+use glurmo_model::palette::Coloring;
 use glurmo_model::theme::{Color, Theme};
 use gpui::Rgba;
 
@@ -55,6 +56,13 @@ pub fn fade(color: Rgba, toward: Rgba, keep: f32) -> Rgba {
         b: mix(color.b, toward.b),
         a: color.a,
     }
+}
+
+/// `color` as `coloring` paints it: itself, or else the palette's rest color, or else the theme's.
+pub fn painted(theme: &Theme, coloring: &Coloring, color: Option<&Color>) -> Rgba {
+    color
+        .or(coloring.rest())
+        .map_or_else(|| rgba(&theme.rest()), rgba)
 }
 
 /// `color` for gpui.

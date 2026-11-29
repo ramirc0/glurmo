@@ -2,6 +2,7 @@
 //! argument, by default `http://127.0.0.1:8765`. `RUST_LOG=info` logs what it does, such as the GPU it
 //! draws with.
 
+mod clock;
 mod colors;
 mod dashboard;
 mod feed;
@@ -26,13 +27,14 @@ use crate::dashboard::Dashboard;
 
 /// The faces the themes name, as OpenType, which gpui reads where it reads no WOFF2. Embedded, so text
 /// looks the same whatever fonts the system has.
-const FONTS: [&[u8]; 6] = [
+const FONTS: [&[u8]; 7] = [
     include_bytes!("../fonts/hanken-grotesk-400.otf"),
     include_bytes!("../fonts/hanken-grotesk-500.otf"),
     include_bytes!("../fonts/hanken-grotesk-600.otf"),
     include_bytes!("../fonts/hanken-grotesk-700.otf"),
     include_bytes!("../fonts/commit-mono-400.otf"),
     include_bytes!("../fonts/commit-mono-700.otf"),
+    include_bytes!("../fonts/commit-mono-400-italic.otf"),
 ];
 
 /// Loads the fonts, opens the window and starts following `server`.

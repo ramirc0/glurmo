@@ -1,14 +1,13 @@
 //! The root view: the cluster as the server's stream last described it.
 
 mod header;
+mod list;
 
-use std::ops::Range;
 use std::rc::Rc;
 
 #[cfg(test)]
 use glurmo_model::AttemptKey;
 use glurmo_model::highlight::Highlight;
-use glurmo_model::jobs::Order;
 use glurmo_model::layout::Grouping;
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::summary::node_groups;
@@ -19,13 +18,12 @@ use glurmo_model::tiles::{Board, owner_at};
 use glurmo_model::tip::Tip;
 use glurmo_model::{Cluster, Delta, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
-    Context, DispatchPhase, FontWeight, IntoElement, MouseMoveEvent, Pixels, Point, ScrollHandle,
+    Context, DispatchPhase, IntoElement, MouseMoveEvent, Pixels, Point, ScrollHandle,
     ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
-    uniform_list,
 };
 
 use crate::colors::Colors;
-use crate::jobs::{self, COLUMNS, Row};
+use crate::jobs::{Listing, Picks};
 use crate::tiles::{Ink, Scene};
 use crate::tip::Pointed;
 
@@ -77,8 +75,8 @@ pub struct Dashboard {
     highlight: Option<Highlight>,
     /// The tooltip of what the pointer is on in the tiles.
     tip: Option<Pointed>,
-    order: Order,
-    rows: Vec<Row>,
+    picks: Picks,
+    listing: Listing,
     list: UniformListScrollHandle,
 }
 
@@ -99,8 +97,8 @@ impl Dashboard {
             tiles: ScrollHandle::new(),
             highlight: None,
             tip: None,
-            order: Order::default(),
-            rows: Vec::new(),
+            picks: Picks::default(),
+            listing: Listing::default(),
             list: UniformListScrollHandle::new(),
         }
     }
@@ -155,7 +153,7 @@ impl Dashboard {
             .as_ref()
             .map(|theme| Palette::of_theme(theme).coloring(&self.cluster, &self.occupancy));
         self.scene = None;
-        self.rows = jobs::rows(&self.cluster, self.order);
+        self.relist();
     }
 
     /// The tiles fit to a panel of `panel` size, laid out again only when the cluster or the size
@@ -237,10 +235,7 @@ impl Dashboard {
         self.highlight = lit;
         self.scene = None;
         if matches!(self.highlight, Some(Highlight::Job(_) | Highlight::Node(_)))
-            && let Some(index) = self
-                .rows
-                .iter()
-                .position(|row| row.lit_by(self.highlight.as_ref()))
+            && let Some(index) = self.listing.first_lit(self.highlight.as_ref())
         {
             self.list.scroll_to_item(index, ScrollStrategy::Nearest);
         }
@@ -314,83 +309,10 @@ impl Dashboard {
             .track_scroll(&self.tiles)
             .child(board)
     }
-
-    /// The job list: headings that sort it, over rows that only draw while in view.
-    fn jobs(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
-        let headings = COLUMNS.iter().map(|column| {
-            let picked = column.order == Some(self.order);
-            let heading = div()
-                .id(column.title)
-                .text_color(if picked { colors.text } else { colors.muted })
-                .when(picked, |heading| heading.font_weight(FontWeight::BOLD))
-                .child(column.title);
-            let heading = match column.order {
-                Some(order) => {
-                    heading
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.order = order;
-                            this.rows = jobs::rows(&this.cluster, order);
-                            cx.notify();
-                        }))
-                }
-                None => heading,
-            };
-            jobs::cell(column, heading)
-        });
-        let list = uniform_list(
-            "jobs",
-            self.rows.len(),
-            cx.processor(|this, range: Range<usize>, _, cx| {
-                let Some(colors) = &this.colors else {
-                    return Vec::new();
-                };
-                let highlight = this.highlight.as_ref();
-                range
-                    .filter_map(|index| {
-                        let row = this.rows.get(index)?;
-                        let keys = row.members().keys.clone();
-                        let hover = cx.listener(move |this, hovered: &bool, _, cx| {
-                            let lit = hovered.then(|| Highlight::Jobs(keys.clone()));
-                            this.light(lit, cx);
-                        });
-                        let lit = row.lit_by(highlight);
-                        Some(
-                            row.render(index, colors, lit)
-                                .on_hover(hover)
-                                .into_any_element(),
-                        )
-                    })
-                    .collect()
-            }),
-        )
-        .track_scroll(&self.list)
-        .flex_1();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .px(px(12.))
-            .py(px(6.))
-            .rounded(px(8.))
-            .bg(colors.surface)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .h(px(28.))
-                    .items_center()
-                    .border_b_1()
-                    .border_color(colors.surface)
-                    .children(headings),
-            )
-            .child(list)
-    }
 }
 
 impl Render for Dashboard {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().size_full().flex().flex_col().bg(rgb(0x1a_1b_26));
         let Some(colors) = self.colors.clone() else {
             return page;
@@ -409,7 +331,7 @@ impl Render for Dashboard {
                     .min_h_0()
                     .gap(GAP)
                     .child(self.tiles(cx))
-                    .child(self.jobs(&colors, cx)),
+                    .child(self.jobs(&colors, window, cx)),
             )
             .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
@@ -421,6 +343,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures;
+    use crate::jobs::{Kind, Line};
 
     /// The busy fixture in a 1600 by 1000 window.
     fn busy_window(cx: &mut TestAppContext) -> (gpui::Entity<Dashboard>, &mut VisualTestContext) {
@@ -441,11 +364,7 @@ mod tests {
             let tip = &this.tip.as_ref().expect("a tooltip").tip;
             assert!(tip.head.contains(" · core "), "{}", tip.head);
             assert_eq!(tip.rows[0].1, key.job.0.to_string());
-            assert!(
-                this.rows
-                    .iter()
-                    .any(|row| row.lit_by(this.highlight.as_ref()))
-            );
+            assert!(this.listing.first_lit(this.highlight.as_ref()).is_some());
         });
         cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::none());
         cx.run_until_parked();
@@ -458,19 +377,55 @@ mod tests {
         });
     }
 
+    /// A point on the job list's first row: past the panel's padding, its title and its headings.
+    fn first_row(view: &gpui::Entity<Dashboard>, cx: &mut VisualTestContext) -> Point<Pixels> {
+        view.read_with(cx, |this, _| {
+            this.tiles.bounds().top_right() + point(px(60.), px(6. + 24. + 20. + 10.))
+        })
+    }
+
     #[gpui::test]
     fn hovering_a_job_row_lights_its_jobs(cx: &mut TestAppContext) {
         let (view, cx) = busy_window(cx);
-        let first_row = view.read_with(cx, |this, _| {
-            this.tiles.bounds().top_right() + point(px(40.), px(28. + 12.))
-        });
-        cx.simulate_mouse_move(first_row, None, Modifiers::none());
+        let row = first_row(&view, cx);
+        cx.simulate_mouse_move(row, None, Modifiers::none());
         cx.run_until_parked();
         view.read_with(cx, |this, _| {
-            let keys = this.rows[0].members().keys.clone();
+            let Some(Line::Row(row)) = this.listing.lines.first() else {
+                panic!("a row");
+            };
+            let keys = row.members().keys.clone();
             assert_eq!(this.highlight, Some(Highlight::Jobs(keys)));
             assert!(this.tip.is_none());
         });
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_group_opens_and_closes_it(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        let kinds = |view: &gpui::Entity<Dashboard>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                this.listing
+                    .lines
+                    .iter()
+                    .take(2)
+                    .map(|line| match line {
+                        Line::Row(row) => Some(row.kind),
+                        Line::More(_) => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let closed = kinds(&view, cx);
+        assert_eq!(closed[0], Some(Kind::Group { open: false }));
+        let row = first_row(&view, cx);
+        cx.simulate_click(row, Modifiers::none());
+        assert_eq!(
+            kinds(&view, cx),
+            [Some(Kind::Group { open: true }), Some(Kind::Child)]
+        );
+        cx.simulate_click(row, Modifiers::none());
+        assert_eq!(kinds(&view, cx), closed);
     }
 
     #[gpui::test]
