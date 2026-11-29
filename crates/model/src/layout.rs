@@ -78,6 +78,35 @@ pub enum Pane {
     Ticker,
 }
 
+impl Pane {
+    /// The longest span of the history panels in this pane and those inside it, in seconds, or `None`
+    /// when it holds none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Size, Span, StackBy};
+    ///
+    /// let history = |span| Pane::History { span, stack: StackBy::default() };
+    /// let pane = Pane::Split(
+    ///     Direction::Vertical,
+    ///     vec![(Size::Fill(1), history(Span::Hours(6))), (Size::Fill(1), history(Span::Days(2)))],
+    /// );
+    /// assert_eq!(pane.longest_history(), Some(172_800));
+    /// assert_eq!(Pane::Users.longest_history(), None);
+    /// ```
+    pub fn longest_history(&self) -> Option<i64> {
+        match self {
+            Self::Split(_, children) => children
+                .iter()
+                .filter_map(|(_, child)| child.longest_history())
+                .max(),
+            Self::History { span, .. } => Some(span.seconds()),
+            _ => None,
+        }
+    }
+}
+
 /// Which way a split runs.
 ///
 /// # Examples

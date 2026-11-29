@@ -10,7 +10,7 @@ use crate::replay::Engine;
 use crate::tree::Path;
 use glurmo_model::chart::Timeline;
 use glurmo_model::highlight::Highlight;
-use glurmo_model::layout::{Layout, Pane};
+use glurmo_model::layout::Layout;
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::Playhead;
 use glurmo_model::summary::Ticker;
@@ -224,7 +224,7 @@ impl State {
                     layout.with(|layout| {
                         layout
                             .as_ref()
-                            .and_then(|layout| longest_history(&layout.root))
+                            .and_then(|layout| layout.root.longest_history())
                             .unwrap_or(86_400)
                     })
                 })
@@ -291,7 +291,7 @@ impl State {
                 self.layout.with(|layout| {
                     layout
                         .as_ref()
-                        .and_then(|layout| longest_history(&layout.root))
+                        .and_then(|layout| layout.root.longest_history())
                         .unwrap_or(86_400)
                 })
             })
@@ -324,17 +324,6 @@ pub fn pick<'a, T>(
         .get_key_value(name)
         .or_else(|| entries.get_key_value(fallback))
         .or_else(|| entries.iter().next())
-}
-
-fn longest_history(pane: &Pane) -> Option<i64> {
-    match pane {
-        Pane::Split(_, children) => children
-            .iter()
-            .filter_map(|(_, child)| longest_history(child))
-            .max(),
-        Pane::History { span, .. } => Some(span.seconds()),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
