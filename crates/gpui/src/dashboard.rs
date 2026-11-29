@@ -8,7 +8,6 @@ mod replay;
 mod tables;
 
 use std::collections::BTreeMap;
-use std::ops::Bound;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,10 +16,11 @@ use glurmo_model::AttemptKey;
 use glurmo_model::chart::{DAY_S, Timeline};
 use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::{Grouping, Layout};
+use glurmo_model::library::{after, pick};
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::SPEEDS;
 use glurmo_model::summary::{Ticker, node_groups};
-use glurmo_model::theme::Theme;
+use glurmo_model::theme::{DEFAULT_THEME, Theme};
 #[cfg(test)]
 use glurmo_model::tiles::Spot;
 use glurmo_model::tiles::{Board, owner_at};
@@ -88,7 +88,15 @@ pub struct Dashboard {
     layouts: BTreeMap<String, Layout>,
     /// The name of the layout shown.
     layout_name: String,
-    /// The theme and layouts, on their way.
+    /// The server's themes, by name.
+    themes: BTreeMap<String, Theme>,
+    /// The name of the theme asked for. The default theme stands in for one the server lacks.
+    theme_name: String,
+    /// The server's palettes, by name.
+    palettes: BTreeMap<String, Palette>,
+    /// The name of the palette asked for. Empty asks for the theme's own user colors.
+    palette_name: String,
+    /// The themes, palettes and layouts, on their way.
     library_read: Option<Task<()>>,
     name: String,
     cluster: Cluster,
@@ -156,6 +164,10 @@ impl Dashboard {
             server,
             layouts: BTreeMap::new(),
             layout_name: layout,
+            themes: BTreeMap::new(),
+            theme_name: DEFAULT_THEME.to_owned(),
+            palettes: BTreeMap::new(),
+            palette_name: String::new(),
             library_read: None,
             name: String::new(),
             cluster: Cluster::default(),
@@ -187,14 +199,41 @@ impl Dashboard {
         }
     }
 
-    /// Paints with `theme` from now on.
-    pub fn take_theme(&mut self, theme: Theme) {
-        self.colors = Some(Colors::of(&theme));
-        self.theme = Some(theme);
+    /// Takes the server's `themes`, `palettes` and `layouts`.
+    pub fn take_library(
+        &mut self,
+        themes: BTreeMap<String, Theme>,
+        palettes: BTreeMap<String, Palette>,
+        layouts: BTreeMap<String, Layout>,
+        cx: &mut Context<Self>,
+    ) {
+        self.themes = themes;
+        self.palettes = palettes;
+        self.repaint();
+        self.take_layouts(layouts, cx);
+    }
+
+    /// Asks for the theme named `name`.
+    pub fn pick_theme(&mut self, name: String) {
+        self.theme_name = name;
+        self.repaint();
+    }
+
+    /// Asks for the palette named `name`, or the theme's own user colors when it is empty.
+    pub fn pick_palette(&mut self, name: String) {
+        self.palette_name = name;
         self.refresh();
     }
 
-    /// Reads the default theme and the layouts from the server, in place of any read on its way.
+    /// Paints with the theme asked for, or the default one when the server lacks it, else any.
+    fn repaint(&mut self) {
+        let theme = pick(&self.themes, &self.theme_name, DEFAULT_THEME).map(|(_, theme)| theme);
+        self.colors = theme.map(Colors::of);
+        self.theme = theme.cloned();
+        self.refresh();
+    }
+
+    /// Reads the themes, palettes and layouts from the server, in place of any read on its way.
     pub fn read_library(&mut self, cx: &mut Context<Self>) {
         let http = cx.http_client();
         let server = self.server.clone();
@@ -212,13 +251,12 @@ impl Dashboard {
 
     /// Shows the layout named after the one shown, or the first after the last.
     fn next_layout(&mut self, cx: &mut Context<Self>) {
-        let after = (Bound::Excluded(self.layout_name.as_str()), Bound::Unbounded);
-        let next = self.layouts.range::<str, _>(after).next();
-        let Some((name, _)) = next.or_else(|| self.layouts.first_key_value()) else {
+        let next = after(&self.layouts, &self.layout_name).or_else(|| self.layouts.keys().next());
+        let Some(name) = next.cloned() else {
             return;
         };
         let span_s = self.history_span_s();
-        self.layout_name.clone_from(name);
+        self.layout_name = name;
         self.relayout(span_s, cx);
     }
 
@@ -332,7 +370,12 @@ impl Dashboard {
             },
         );
         let theme = self.theme.as_ref()?;
-        Some(Palette::of_theme(theme).coloring_over(&self.cluster, &self.occupancy, &used))
+        let palette = self
+            .palettes
+            .get(&self.palette_name)
+            .cloned()
+            .unwrap_or_else(|| Palette::of_theme(theme));
+        Some(palette.coloring_over(&self.cluster, &self.occupancy, &used))
     }
 
     /// The tiles fit to a panel of `panel` size, laid out again only when the cluster or the size
@@ -534,7 +577,8 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// While no field holds focus, `l` shows the next layout. While a replay runs, Escape goes back
+    /// While no field holds focus, `l` shows the next layout, `t` the next theme and `p` the next
+    /// palette, the theme's own colors coming after the last. While a replay runs, Escape goes back
     /// to live, 0 pauses, and 1 to 5 pick a speed.
     fn press(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
@@ -546,6 +590,19 @@ impl Dashboard {
         let replaying = self.replay.is_some();
         match keystroke.key.as_str() {
             "l" => self.next_layout(cx),
+            "t" => {
+                let next =
+                    after(&self.themes, &self.theme_name).or_else(|| self.themes.keys().next());
+                if let Some(next) = next.cloned() {
+                    self.pick_theme(next);
+                    cx.notify();
+                }
+            }
+            "p" => {
+                let next = after(&self.palettes, &self.palette_name).cloned();
+                self.pick_palette(next.unwrap_or_default());
+                cx.notify();
+            }
             "escape" if replaying => self.live(cx),
             "0" if replaying => self.play(None, cx),
             key if replaying => {
@@ -662,6 +719,37 @@ mod tests {
         cx.simulate_resize(size(px(1600.), px(1300.)));
         cx.run_until_parked();
         (view, cx)
+    }
+
+    #[gpui::test]
+    fn t_steps_through_the_themes_and_p_through_the_palettes(cx: &mut TestAppContext) {
+        cx.update(fixtures::serve_the_past);
+        let (view, cx) = busy_window(cx);
+        let base = |view: &gpui::Entity<Dashboard>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| this.colors.as_ref().expect("colors").base)
+        };
+        let themes = fixtures::themes();
+        let rgba = |name: &str| crate::colors::rgba(&themes[name].ui.base);
+        assert_eq!(base(&view, cx), rgba("miami"));
+        cx.simulate_keystrokes("t");
+        assert_eq!(base(&view, cx), rgba("rose-pine"));
+        cx.simulate_keystrokes("t");
+        assert_eq!(base(&view, cx), rgba("miami"), "and around again");
+        let own = view.read_with(cx, |this, _| this.coloring.clone());
+        let mut picked = Vec::new();
+        for _ in 0..6 {
+            cx.simulate_keystrokes("p");
+            picked.push(view.read_with(cx, |this, _| this.palette_name.clone()));
+        }
+        assert_eq!(
+            picked,
+            ["groups", "mono", "okabe-ito", "time-left", "viridis", ""],
+            "then the theme's own colors"
+        );
+        assert_eq!(view.read_with(cx, |this, _| this.coloring.clone()), own);
+        cx.simulate_keystrokes("p p");
+        let mono = view.read_with(cx, |this, _| this.coloring.clone());
+        assert_ne!(mono, own, "mono paints its own colors");
     }
 
     #[gpui::test]

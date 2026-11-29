@@ -526,7 +526,10 @@ mod tests {
     use crate::fixtures;
 
     fn listing(picks: &Picks) -> Listing {
-        let (cluster, theme) = (fixtures::busy().cluster, fixtures::miami());
+        let (cluster, theme) = (
+            fixtures::busy().cluster,
+            fixtures::themes()["miami"].clone(),
+        );
         let coloring = Palette::of_theme(&theme).coloring(&cluster, &cluster.occupancy());
         Listing::of(&cluster, picks, &theme, &coloring)
     }

@@ -44,6 +44,8 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
         server,
         layout,
         me,
+        theme,
+        palette,
         at,
         speed,
     } = asked;
@@ -78,6 +80,12 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
                     view.read_library(cx);
                     if let Some(me) = me.clone() {
                         view.name_me(me);
+                    }
+                    if let Some(theme) = theme.clone() {
+                        view.pick_theme(theme);
+                    }
+                    if let Some(palette) = palette.clone() {
+                        view.pick_palette(palette);
                     }
                     if let Some(at) = at {
                         view.seek(at, cx);
@@ -118,19 +126,23 @@ const DEFAULT_LAYOUT: &str = "web";
 
 /// How to run the view, as `--help` prints it.
 const USAGE: &str =
-    "usage: glurmo-gpui [--layout NAME] [--me LOGIN] [--at TIME [--speed SPEED]] [SERVER]
+    "usage: glurmo-gpui [--layout NAME] [--theme NAME] [--palette NAME] [--me LOGIN]
+                   [--at TIME [--speed SPEED]] [SERVER]
 
 Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a window.
 
-  --layout NAME  shows the server's layout NAME, by default web
-  --me LOGIN     names you in the users panel, your jobs and the job list's mine chip
-  --at TIME      replays the cluster from TIME: seconds since 1970, 2026-11-14T22:50:00Z,
-                 or 2026-11-14 17:50 in this system's time zone
-  --speed SPEED  plays the replay at SPEED seconds of history per second, else paused
-  -h, --help     prints this
+  --layout NAME   shows the server's layout NAME, by default web
+  --theme NAME    paints with the server's theme NAME, by default miami
+  --palette NAME  colors users with the server's palette NAME, by default the theme's own
+  --me LOGIN      names you in the users panel, your jobs and the job list's mine chip
+  --at TIME       replays the cluster from TIME: seconds since 1970, 2026-11-14T22:50:00Z,
+                  or 2026-11-14 17:50 in this system's time zone
+  --speed SPEED   plays the replay at SPEED seconds of history per second, else paused
+  -h, --help      prints this
 
-While a replay runs, Escape goes back to live, 0 pauses, and 1 to 5 pick 1, 10, 60, 600
-or 3600 seconds of history per second.";
+l steps through the layouts, t through the themes and p through the palettes. While a replay
+runs, Escape goes back to live, 0 pauses, and 1 to 5 pick 1, 10, 60, 600 or 3600 seconds of
+history per second.";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -150,6 +162,10 @@ struct Run {
     layout: String,
     /// The user's login, if named.
     me: Option<Login>,
+    /// The name of the theme to paint with, if not the default.
+    theme: Option<String>,
+    /// The name of the palette to color users with, if not the theme's own.
+    palette: Option<String>,
     /// A moment to replay from, in seconds since the epoch.
     at: Option<f64>,
     /// How fast to replay it, or paused.
@@ -159,11 +175,14 @@ struct Run {
 /// What `arguments` ask for, or why they make no sense.
 fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
     let (mut server, mut layout, mut me, mut at, mut speed) = (None, None, None, None, None);
+    let (mut theme, mut palette) = (None, None);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-h" | "--help" => return Ok(Asked::Help),
             "--layout" => layout = Some(arguments.next().ok_or("--layout needs a name")?),
             "--me" => me = Some(Login(arguments.next().ok_or("--me needs a login")?)),
+            "--theme" => theme = Some(arguments.next().ok_or("--theme needs a name")?),
+            "--palette" => palette = Some(arguments.next().ok_or("--palette needs a name")?),
             "--at" => {
                 let time = arguments.next().ok_or("--at needs a time")?;
                 at = Some(clock::read(&time).ok_or(format!("no time {time:?}"))?);
@@ -186,6 +205,8 @@ fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
         server: server.trim_end_matches('/').to_owned(),
         layout: layout.unwrap_or_else(|| DEFAULT_LAYOUT.to_owned()),
         me,
+        theme,
+        palette,
         at,
         speed,
     }))
@@ -230,6 +251,8 @@ mod tests {
                 server: server.to_owned(),
                 layout: DEFAULT_LAYOUT.to_owned(),
                 me: me.map(|login| Login(login.to_owned())),
+                theme: None,
+                palette: None,
                 at: None,
                 speed: None,
             }))
@@ -243,6 +266,22 @@ mod tests {
             read("http://z:9 --me wren"),
             run("http://z:9", Some("wren"))
         );
+    }
+
+    #[test]
+    fn the_command_line_picks_a_theme_and_a_palette() {
+        let asked = read(
+            ["--theme", "rose-pine", "--palette", "mono"]
+                .map(str::to_owned)
+                .into_iter(),
+        );
+        let Ok(Asked::Run(run)) = asked else {
+            panic!("a run");
+        };
+        assert_eq!(run.theme.as_deref(), Some("rose-pine"));
+        assert_eq!(run.palette.as_deref(), Some("mono"));
+        let read = |line: &str| read(line.split_whitespace().map(str::to_owned));
+        assert_eq!(read("--theme"), Err("--theme needs a name".to_owned()));
     }
 
     #[test]
@@ -278,8 +317,8 @@ mod tests {
     /// held core as `target/shot-hover.png`, then on the history chart as `target/shot-chart.png`,
     /// then a second into a replay at 60× from a click there as `target/shot-replay.png`, then in the
     /// tui, tv and web layouts as `target/shot-tui.png` and so on, then with the chart zoomed out past
-    /// the usage read as `target/shot-unread.png`. Run it on a software Vulkan driver, so it claims no
-    /// GPU:
+    /// the usage read as `target/shot-unread.png`, then in rose-pine with the mono palette as
+    /// `target/shot-theme.png`. Run it on a software Vulkan driver, so it claims no GPU:
     /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
@@ -355,6 +394,15 @@ mod tests {
         });
         send(&mut cx, window, [zoom]);
         save(&mut cx, window, "shot-unread");
+        let key = |key: &'static str| {
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            })
+        };
+        send(&mut cx, window, [key("t"), key("p"), key("p")]);
+        save(&mut cx, window, "shot-theme");
         let background = *shot.get_pixel(10, 10);
         assert!(
             shot.pixels().any(|pixel| *pixel != background),

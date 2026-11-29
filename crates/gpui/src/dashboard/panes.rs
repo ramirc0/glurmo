@@ -151,6 +151,8 @@ fn keys(colors: &Colors) -> Div {
         .whitespace_nowrap()
         .overflow_hidden()
         .debug_selector(|| "Keys".to_owned())
+        .child(key("t", "theme"))
+        .child(key("p", "palette"))
         .child(key("l", "layout"))
         .child(key("1–5", "replay speed"))
         .child(key("0", "pause"))

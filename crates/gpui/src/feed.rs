@@ -10,8 +10,9 @@ use futures::AsyncReadExt;
 use futures::future::{Either, select};
 use glurmo_model::UnixTime;
 use glurmo_model::layout::Layout;
+use glurmo_model::palette::Palette;
 use glurmo_model::sse::SseReader;
-use glurmo_model::theme::{DEFAULT_THEME, Theme};
+use glurmo_model::theme::Theme;
 use glurmo_model::usage::{Step, Usage};
 use gpui::{AsyncApp, WeakEntity};
 use http_client::{AsyncBody, HttpClient, Request};
@@ -114,32 +115,32 @@ async fn read_stream(
     }
 }
 
-/// Reads the default theme and the layouts from the server at `base` into `view`, trying again until
-/// both arrive.
+/// Reads the themes, palettes and layouts from the server at `base` into `view`, trying again until
+/// all three arrive.
 pub async fn load_library(
     http: Arc<dyn HttpClient>,
     base: String,
     view: WeakEntity<Dashboard>,
     cx: &mut AsyncApp,
 ) {
-    let theme = format!("{base}/api/themes/{DEFAULT_THEME}");
-    let layouts = format!("{base}/api/layouts");
+    let [themes, palettes, layouts] =
+        ["themes", "palettes", "layouts"].map(|kind| format!("{base}/api/{kind}"));
     loop {
-        let read = futures::future::try_join(
-            read_json::<Theme>(&*http, &theme),
+        let read = futures::future::try_join3(
+            read_json::<BTreeMap<String, Theme>>(&*http, &themes),
+            read_json::<BTreeMap<String, Palette>>(&*http, &palettes),
             read_json::<BTreeMap<String, Layout>>(&*http, &layouts),
         )
         .await;
         match read {
-            Ok((theme, layouts)) => {
+            Ok((themes, palettes, layouts)) => {
                 let _ = view.update(cx, |view, cx| {
-                    view.take_theme(theme);
-                    view.take_layouts(layouts, cx);
+                    view.take_library(themes, palettes, layouts, cx);
                     cx.notify();
                 });
                 return;
             }
-            Err(error) => log::warn!("cannot read the theme and layouts from {base}: {error:#}"),
+            Err(error) => log::warn!("cannot read the library from {base}: {error:#}"),
         }
         cx.background_executor().timer(RETRY).await;
     }
