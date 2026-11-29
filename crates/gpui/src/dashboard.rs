@@ -299,12 +299,31 @@ impl Dashboard {
     /// Takes `usage` over the last day, or why it could not be read.
     pub fn take_usage(&mut self, usage: Result<Usage, String>) {
         self.usage = usage;
-        self.refresh();
+        self.recolor();
     }
 
-    /// Works out what the tiles and rows show, once per change rather than once per frame. A palette
-    /// that ranks users ranks them by what they held over the stretch the history chart shows.
+    /// Works out what the tiles and rows show, once per change rather than once per frame.
     fn refresh(&mut self) {
+        self.coloring = self.coloring();
+        self.scene = None;
+        self.relist();
+    }
+
+    /// Catches up with a change in what a palette ranks users by: the usage, or the stretch the
+    /// history chart shows. The tiles and rows stay as they are while their colors hold, so a
+    /// timeline that moves on every wheel event costs little.
+    fn recolor(&mut self) {
+        let coloring = self.coloring();
+        if coloring != self.coloring {
+            self.coloring = coloring;
+            self.scene = None;
+            self.relist();
+        }
+    }
+
+    /// The palette's colors for the cluster shown. A palette that ranks users ranks them by what they
+    /// held over the stretch the history chart shows.
+    fn coloring(&self) -> Option<Coloring> {
         let used = self.usage.as_ref().map_or_else(
             |_| std::collections::HashMap::new(),
             |usage| {
@@ -312,11 +331,8 @@ impl Dashboard {
                 usage.totals(shown.from, shown.from + shown.span_s)
             },
         );
-        self.coloring = self.theme.as_ref().map(|theme| {
-            Palette::of_theme(theme).coloring_over(&self.cluster, &self.occupancy, &used)
-        });
-        self.scene = None;
-        self.relist();
+        let theme = self.theme.as_ref()?;
+        Some(Palette::of_theme(theme).coloring_over(&self.cluster, &self.occupancy, &used))
     }
 
     /// The tiles fit to a panel of `panel` size, laid out again only when the cluster or the size

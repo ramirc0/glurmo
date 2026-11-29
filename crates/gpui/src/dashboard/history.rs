@@ -242,7 +242,7 @@ impl Dashboard {
         }
         self.timeline = timeline;
         self.show_span(cx);
-        self.refresh();
+        self.recolor();
         self.read_usage(SETTLE, cx);
         cx.notify();
     }
@@ -618,6 +618,8 @@ fn cursor(scene: &mut Scene, time: ShapedLine, x: f64, height: f64, flip: bool) 
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use gpui::{Modifiers, TestAppContext, point, size};
 
     use super::*;
@@ -663,6 +665,24 @@ mod tests {
             modifiers,
             ..ScrollEvent::default()
         }
+    }
+
+    #[gpui::test]
+    fn moving_the_timeline_keeps_the_tiles_while_their_colors_hold(cx: &mut TestAppContext) {
+        let (view, cx, chart) = chart_window(cx);
+        let painted = |view: &gpui::Entity<Dashboard>, cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                this.scene.as_ref().map(|(_, _, scene)| Rc::clone(scene))
+            })
+        };
+        let before = painted(&view, cx).expect("painted tiles");
+        cx.simulate_event(wheel(chart.center(), 3., Modifiers::none()));
+        view.read_with(cx, |this, _| assert!(this.timeline.end.is_some(), "panned"));
+        let after = painted(&view, cx).expect("painted tiles");
+        assert!(
+            Rc::ptr_eq(&before, &after),
+            "the palette colors by user slot, so nothing changed"
+        );
     }
 
     #[gpui::test]
