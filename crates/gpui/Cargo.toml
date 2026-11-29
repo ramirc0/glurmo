@@ -21,6 +21,7 @@ env_logger = "0.11.10"
 futures = "0.3.31"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7", default-features = false }
+glurmo-config = { path = "../config" }
 glurmo-model = { path = "../model" }
 http_client = { git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7" }
 log = "0.4.28"
@@ -36,6 +37,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "d01b134c
 http_client = { git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7", features = ["test-support"] }
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+tempfile = "3.27.0"
 
 # Zed's own patches, from its root manifest at the same commit, which a git dependency does not inherit.
 [patch.crates-io]

@@ -1,5 +1,6 @@
 //! The root view: the cluster as the server's stream last described it.
 
+mod editor;
 mod header;
 mod history;
 mod list;
@@ -9,6 +10,7 @@ mod replay;
 mod tables;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -42,6 +44,7 @@ use crate::jobs::{Listing, Picks};
 use crate::scene::Scene;
 use crate::tiles::Ink;
 use crate::tip::Pointed;
+use editor::Editor;
 use history::Drag;
 use menu::Menu;
 use replay::Replay;
@@ -103,6 +106,11 @@ pub struct Dashboard {
     palette_name: String,
     /// The gear's menu, while it is open.
     menu: Option<Menu>,
+    /// The panel builder, while it is open.
+    editor: Option<Editor>,
+    /// Where the panel builder saves, and where the view finds what it saved: glurmo's configuration
+    /// directory on this machine.
+    config_dir: Option<PathBuf>,
     /// While the view is read-only, as on a wall display, the task that steps the highlight through
     /// users. Hover lights nothing then.
     read_only: Option<Task<()>>,
@@ -183,6 +191,8 @@ impl Dashboard {
             palettes: BTreeMap::new(),
             palette_name: String::new(),
             menu: None,
+            editor: None,
+            config_dir: None,
             read_only: None,
             pointed: None,
             filled: None,
@@ -225,10 +235,21 @@ impl Dashboard {
         layouts: BTreeMap<String, Layout>,
         cx: &mut Context<Self>,
     ) {
+        let (mut themes, mut palettes, mut layouts) = (themes, palettes, layouts);
+        if let Some(dir) = &self.config_dir {
+            add_saved(&mut themes, &dir.join("themes"));
+            add_saved(&mut palettes, &dir.join("palettes"));
+            add_saved(&mut layouts, &dir.join("layouts"));
+        }
         self.themes = themes;
         self.palettes = palettes;
         self.repaint();
         self.take_layouts(layouts, cx);
+    }
+
+    /// Saves what the panel builder makes in `dir`, and lays what it holds over the server's library.
+    pub fn save_in(&mut self, dir: PathBuf) {
+        self.config_dir = Some(dir);
     }
 
     /// Asks for the theme named `name`.
@@ -294,9 +315,13 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// The layout shown, once the server's layouts arrived and if one has its name.
+    /// The layout shown: the panel builder's draft while it is open, else the one named, once the
+    /// server's layouts arrived and if one has its name.
     fn layout(&self) -> Option<&Layout> {
-        self.layouts.get(&self.layout_name)
+        match &self.editor {
+            Some(editor) => Some(&editor.draft),
+            None => self.layouts.get(&self.layout_name),
+        }
     }
 
     /// How far back the history panels look unless the timeline picks a span: the longest the layout
@@ -644,11 +669,15 @@ impl Dashboard {
             return;
         }
         let replaying = self.replay.is_some();
+        let editing = self.editor.is_some();
         match keystroke.key.as_str() {
             "escape" if self.menu.is_some() => {
                 self.menu = None;
                 cx.notify();
             }
+            "e" | "escape" if editing => self.close_editor(cx),
+            "e" if self.read_only.is_none() => self.open_editor(cx),
+            "t" | "p" | "l" | "f" if editing => {}
             "f" | "escape" if self.filled.is_some() => {
                 self.filled = None;
                 cx.notify();
@@ -724,6 +753,22 @@ fn heading(title: &str, detail: Option<String>, colors: &Colors) -> Div {
         }))
 }
 
+/// Adds the files in `dir` to `shelf`, in place of entries with the same name. A file that does not
+/// parse is logged and skipped.
+fn add_saved<T: serde::de::DeserializeOwned>(
+    shelf: &mut BTreeMap<String, T>,
+    dir: &std::path::Path,
+) {
+    for (name, path, value) in glurmo_config::read_files(dir) {
+        match value {
+            Ok(value) => {
+                shelf.insert(name, value);
+            }
+            Err(error) => log::warn!("{} skipped: {error:#}", path.display()),
+        }
+    }
+}
+
 /// `key` as a key cap.
 fn kbd(key: &'static str, colors: &Colors) -> Div {
     div()
@@ -773,6 +818,10 @@ impl Render for Dashboard {
         if window.focused(cx).is_none() {
             window.focus(&self.page, cx);
         }
+        let resizing = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.resize.is_some());
         page.track_focus(&self.page)
             .on_key_down(cx.listener(Self::press))
             .bg(colors.base)
@@ -781,8 +830,34 @@ impl Render for Dashboard {
             .text_size(TEXT)
             .p(GAP)
             .relative()
-            .child(self.layout_view(&colors, window, cx))
-            .child(self.settings(&colors, cx))
+            .map(|page| match self.sidebar(&colors, cx) {
+                Some(sidebar) => page.child(
+                    div()
+                        .flex()
+                        .size_full()
+                        .gap(GAP)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.layout_view(&colors, window, cx)),
+                        )
+                        .child(sidebar),
+                ),
+                None => page
+                    .child(self.layout_view(&colors, window, cx))
+                    .child(self.settings(&colors, cx)),
+            })
+            .when(resizing, |page| {
+                page.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    this.pull_gap(event.position, cx);
+                }))
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.drop_gap(cx)),
+                )
+            })
             .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
 }

@@ -78,6 +78,9 @@ fn run(http: Arc<dyn HttpClient>, asked: Run) {
                     cx.spawn(async move |view, cx| keep_time(view, cx).await)
                         .detach();
                     let mut view = Dashboard::new(server.clone(), layout.clone(), cx);
+                    if let Ok(dir) = glurmo_config::dir() {
+                        view.save_in(dir);
+                    }
                     view.read_library(cx);
                     if let Some(me) = me.clone() {
                         view.name_me(me);
@@ -146,7 +149,8 @@ Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a wind
   -h, --help      prints this
 
 l steps through the layouts, t through the themes and p through the palettes. f fills the
-window with the panel under the pointer, and f or Escape brings the layout back. While a replay
+window with the panel under the pointer, and f or Escape brings the layout back. e builds a
+layout, and saves it under layouts/ in glurmo's configuration directory on this machine. While a replay
 runs, Escape goes back to live, 0 pauses, and 1 to 5 pick 1, 10, 60, 600 or 3600 seconds of
 history per second.";
 
@@ -338,8 +342,9 @@ mod tests {
     /// then a second into a replay at 60× from a click there as `target/shot-replay.png`, then in the
     /// tui, tv and web layouts as `target/shot-tui.png` and so on, then with the chart zoomed out past
     /// the usage read as `target/shot-unread.png`, then in rose-pine with the mono palette as
-    /// `target/shot-theme.png`, then with the gear's menu listing the themes as `target/shot-menu.png`.
-    /// Run it on a software Vulkan driver, so it claims no GPU:
+    /// `target/shot-theme.png`, then with the gear's menu listing the themes as `target/shot-menu.png`,
+    /// then building a layout with the history picked as `target/shot-editor.png`. Run it on a
+    /// software Vulkan driver, so it claims no GPU:
     /// `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
@@ -393,6 +398,9 @@ mod tests {
         send(&mut cx, window, click(gpui::point(px(1576.), px(24.))));
         send(&mut cx, window, click(gpui::point(px(1460.), px(60.))));
         save(&mut cx, window, "shot-menu");
+        send(&mut cx, window, [key("escape"), key("e")]);
+        send(&mut cx, window, click(gpui::point(px(400.), px(900.))));
+        save(&mut cx, window, "shot-editor");
         let background = *shot.get_pixel(10, 10);
         assert!(
             shot.pixels().any(|pixel| *pixel != background),

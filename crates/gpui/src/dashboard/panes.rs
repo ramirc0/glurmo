@@ -92,27 +92,43 @@ impl Dashboard {
     ) -> AnyElement {
         let panel = match pane {
             Pane::Split(direction, children) => {
-                let split = div().flex().size_full().gap(GAP);
+                let editing = self.editor.is_some();
+                let resize = self
+                    .editor
+                    .as_ref()
+                    .and_then(|editor| editor.resize.as_ref())
+                    .filter(|resize| resize.split == *path);
+                // While building, grips sit in the gaps in place of the gap itself.
+                let split = div()
+                    .flex()
+                    .size_full()
+                    .when(!editing, |split| split.gap(GAP));
                 let split = match direction {
                     Direction::Vertical => split.flex_col(),
                     Direction::Horizontal => split.flex_row(),
                 };
-                let slots: Vec<AnyElement> = children
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (size, child))| {
-                        let rule = Flex::of(*size, *direction, ch);
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex_grow(rule.grow)
-                            .flex_shrink(rule.shrink)
-                            .flex_basis(rule.basis)
-                            .child(self.pane(child, &path.child(index), ch, colors, window, cx))
-                            .into_any_element()
-                    })
-                    .collect();
+                let mut slots: Vec<AnyElement> = Vec::new();
+                for (index, (size, child)) in children.iter().enumerate() {
+                    if editing && index > 0 {
+                        let grip = Self::grip(path, index - 1, *direction, colors, cx);
+                        slots.push(grip.into_any_element());
+                    }
+                    let rule = Flex::of(*size, *direction, ch);
+                    let here = path.child(index);
+                    let dragged = resize.and_then(|resize| resize.length(index));
+                    let slot = div()
+                        .flex()
+                        .relative()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex_grow(rule.grow)
+                        .flex_shrink(rule.shrink)
+                        .flex_basis(rule.basis)
+                        .when_some(dragged, |slot, length| slot.flex_none().flex_basis(length))
+                        .children(self.note_bounds(&here))
+                        .child(self.pane(child, &here, ch, colors, window, cx));
+                    slots.push(slot.into_any_element());
+                }
                 return split.children(slots).into_any_element();
             }
             Pane::Header => self.header(colors).into_any_element(),
@@ -128,9 +144,11 @@ impl Dashboard {
             Pane::Mine => self.mine(colors, window, cx).into_any_element(),
             Pane::Keys => keys(colors).into_any_element(),
         };
+        let cover = self.cover(path, pane, colors, cx);
         let path = path.clone();
         div()
             .flex()
+            .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -140,6 +158,7 @@ impl Dashboard {
                 }
             }))
             .child(panel)
+            .children(cover)
             .into_any_element()
     }
 }
@@ -170,6 +189,7 @@ fn keys(colors: &Colors) -> Div {
         .child(key("p", "palette"))
         .child(key("l", "layout"))
         .child(key("f", "fill the window"))
+        .child(key("e", "edit"))
         .child(key("1–5", "replay speed"))
         .child(key("0", "pause"))
         .child(key("esc", "live"))

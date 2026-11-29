@@ -115,6 +115,20 @@ impl Dashboard {
             .shadow_lg()
             .line_height(px(LINE))
             .children(Picker::ALL.map(|picker| self.picker(picker, colors, cx)))
+            .when(self.read_only.is_none(), |menu| {
+                menu.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            chip("edit layout", false, colors)
+                                .font_family(colors.mono.clone())
+                                .on_click(cx.listener(|this, _, _, cx| this.open_editor(cx))),
+                        )
+                        .child(kbd("e", colors)),
+                )
+            })
             .child(
                 div()
                     .flex()
