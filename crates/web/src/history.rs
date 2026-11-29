@@ -5,9 +5,10 @@
 
 use std::collections::HashMap;
 
+use glurmo_model::chart::{Band, COLUMN, Chart, DAY_S, LABELS, QUEUE, Stretch};
 use glurmo_model::layout::{Span, StackBy};
 use glurmo_model::units::thousands;
-use glurmo_model::usage::{Column, Usage};
+use glurmo_model::usage::Usage;
 use glurmo_model::{Login, UnixTime};
 use leptos::prelude::*;
 use web_sys::CanvasRenderingContext2d;
@@ -16,19 +17,6 @@ use crate::paint::{Rgb, Surface, clock, painted};
 use crate::replay::{self, SPEEDS};
 use crate::state::{State, Timeline};
 
-/// Width of the axis labels on the left, and of one column of the graph. Columns are drawn a pixel wider,
-/// so the next one paints over the overlap and fractional device pixels leave no seams.
-const LABELS: f64 = 52.0;
-const COLUMN: f64 = 3.0;
-/// Height of the queue strip and of the time axis under the graph.
-const QUEUE: f64 = 22.0;
-const AXIS: f64 = 18.0;
-/// Seconds between time labels. The axis takes the shortest that keeps labels this far apart.
-const LABEL_EVERY_S: [i64; 14] = [
-    300, 600, 900, 1_800, 3_600, 7_200, 10_800, 21_600, 43_200, 86_400, 172_800, 604_800,
-    1_209_600, 2_592_000,
-];
-const LABEL_GAP: f64 = 90.0;
 /// The shortest and longest edges the timeline zooms to: an hour, and 90 days.
 const SPANS_S: (i64, i64) = (3_600, 90 * 86_400);
 /// How far the pointer moves before a press is a drag rather than a click.
@@ -37,8 +25,6 @@ const DRAG_PX: f64 = 4.0;
 const ZOOM_PER_PX: f64 = 0.002;
 /// Closer than this to the right edge, the cursor's time goes left of its line.
 const FLIP_PX: f64 = 170.0;
-/// A span longer than this dates the cursor's time as well.
-const DAY_S: i64 = 86_400;
 /// A click this close to now goes back to live rather than replaying.
 const NEAR_NOW_S: f64 = 60.0;
 
@@ -52,16 +38,6 @@ pub fn History(span: Span, stack: StackBy) -> impl IntoView {
             .with(|timeline| timeline.span_s)
             .unwrap_or(span.seconds())
     };
-    // Every node's cores, up or not, so the scale holds still as nodes fail and between live and replay.
-    let installed = Memo::new(move |_| {
-        state.cluster.with(|cluster| {
-            cluster
-                .nodes
-                .iter()
-                .map(|node| u64::from(node.cores))
-                .sum::<u64>()
-        })
-    });
     let draw = move |context: &CanvasRenderingContext2d, width: f64, height: f64| {
         let Some(theme) = state.theme.get() else {
             return;
@@ -75,64 +51,46 @@ pub fn History(span: Span, stack: StackBy) -> impl IntoView {
                 Ok(_) => return note(context, "no history here", muted),
                 Err(error) => return note(context, &format!("no history: {error}"), muted),
             };
-            let graph_w = width - LABELS;
-            let graph_h = height - QUEUE - AXIS;
-            if graph_w < COLUMN || graph_h < 10.0 {
-                return;
-            }
             let span_s = span_s();
-            let from = chart_end(state, usage) - span_s;
-            let bars = stacked(state, stack, usage, from, span_s);
-            // A bar edges whole pixels from its step's start to the next one's, so neighbors meet
-            // and each keeps its place in time however the chart is panned or zoomed.
-            #[expect(clippy::cast_precision_loss, reason = "seconds in view fit in an f64")]
-            let edge = |at: i64| {
-                let across = (at - from) as f64 / span_s as f64;
-                LABELS + (across * graph_w).clamp(0.0, graph_w).floor()
+            let stretch = Stretch {
+                from: chart_end(state, usage) - span_s,
+                span_s,
             };
-            let edges: Vec<(f64, f64)> = bars
-                .iter()
-                .map(|(at, _)| (edge(at.0), edge(at.0 + usage.step_s.max(1))))
-                .collect();
-            let total = |column: &Column| column.cores.iter().map(|(_, cores)| cores).sum::<u64>();
-            let peak = bars
-                .iter()
-                .map(|(_, column)| total(column))
-                .max()
-                .unwrap_or(0);
-            let scale = installed.get().max(peak).max(1);
+            let Some(chart) = state
+                .cluster
+                .with(|cluster| Chart::lay_out(usage, cluster, stack, stretch, width, height))
+            else {
+                return;
+            };
             let mut colors: HashMap<&str, String> = HashMap::new();
             state.coloring.with(|coloring| {
                 let Some(coloring) = coloring else {
                     return;
                 };
-                for ((_, column), &(x, right)) in bars.iter().zip(&edges) {
-                    let mut y = graph_h;
-                    for &(login, cores) in column.cores.iter().filter(|(_, cores)| *cores > 0) {
-                        #[expect(clippy::cast_precision_loss, reason = "core counts fit in an f64")]
-                        let h = graph_h * cores as f64 / scale as f64;
-                        let color = colors.entry(login).or_insert_with(|| {
-                            if coloring.names_owners() {
-                                let color = coloring.user(&Login(login.to_owned()));
-                                painted(&theme, coloring, color).css()
-                            } else {
-                                Rgb::of(&theme.ui.subtle).css()
-                            }
-                        });
-                        context.set_fill_style_str(color);
-                        context.fill_rect(x, y - h, right - x, h);
-                        y -= h;
-                    }
+                for Band { login, rect } in &chart.bands {
+                    let color = colors.entry(login).or_insert_with(|| {
+                        if coloring.names_owners() {
+                            let color = coloring.user(&Login((*login).to_owned()));
+                            painted(&theme, coloring, color).css()
+                        } else {
+                            Rgb::of(&theme.ui.subtle).css()
+                        }
+                    });
+                    context.set_fill_style_str(color);
+                    context.fill_rect(rect.x, rect.y, rect.w, rect.h);
                 }
             });
             context.set_fill_style_str(&muted.css());
             context.set_text_align("right");
-            let _ = context.fill_text(&thousands(scale), LABELS - 6.0, 10.0);
-            let _ = context.fill_text("0", LABELS - 6.0, graph_h);
-            let _ = context.fill_text("queue", LABELS - 6.0, graph_h + QUEUE - 6.0);
+            let _ = context.fill_text(&thousands(chart.scale), LABELS - 6.0, 10.0);
+            let _ = context.fill_text("0", LABELS - 6.0, chart.graph_h);
+            let _ = context.fill_text("queue", LABELS - 6.0, chart.graph_h + QUEUE - 6.0);
             context.set_text_align("left");
-            queue(context, &bars, &edges, graph_h, Rgb::of(&theme.state.drain));
-            axis(context, from, span_s, graph_w, height, muted);
+            context.set_fill_style_str(&Rgb::of(&theme.state.drain).css());
+            for rect in &chart.queue {
+                context.fill_rect(rect.x, rect.y, rect.w, rect.h);
+            }
+            axis(context, &chart, stretch.from, height, muted);
         });
     };
     view! {
@@ -407,35 +365,6 @@ impl Spot {
     }
 }
 
-/// The chart's bars, one per step of `usage` in view, each stacked as `stack` says. Every order holds
-/// still while the stretch shown does, so the bands keep their places as the chart redraws.
-fn stacked(
-    state: State,
-    stack: StackBy,
-    usage: &Usage,
-    from: i64,
-    span_s: i64,
-) -> Vec<(UnixTime, Column<'_>)> {
-    let held = usage.totals(from, from + span_s);
-    let seen: HashMap<String, u32> = state.cluster.with(|cluster| {
-        let users = cluster.users.values();
-        users
-            .map(|user| (user.login.0.clone(), user.color_slot))
-            .collect()
-    });
-    let place = |login: &str| {
-        stack.place(
-            seen.get(login).copied(),
-            held.get(login).copied().unwrap_or(0),
-        )
-    };
-    usage
-        .bars(from, from + span_s)
-        .into_iter()
-        .map(|(at, column)| (at, column.stacked_by(place)))
-        .collect()
-}
-
 /// Where the chart ends: where the timeline was panned to, else where `usage` was read up to.
 fn chart_end(state: State, usage: &Usage) -> i64 {
     state
@@ -564,48 +493,8 @@ fn note(context: &CanvasRenderingContext2d, text: &str, color: Rgb) {
     let _ = context.fill_text(text, LABELS, 16.0);
 }
 
-/// Each column's tasks waiting, as bars up from the strip's floor, scaled to the deepest.
-fn queue(
-    context: &CanvasRenderingContext2d,
-    bars: &[(UnixTime, Column)],
-    edges: &[(f64, f64)],
-    top: f64,
-    color: Rgb,
-) {
-    let waiting = |(_, column): &(UnixTime, Column)| column.waiting;
-    let deepest = bars.iter().map(waiting).max().unwrap_or(0).max(1);
-    context.set_fill_style_str(&color.css());
-    let floor = top + QUEUE - 4.0;
-    for (bar, &(x, right)) in bars.iter().zip(edges) {
-        if waiting(bar) == 0 {
-            continue;
-        }
-        #[expect(clippy::cast_precision_loss, reason = "counts fit in an f64")]
-        let h = ((QUEUE - 8.0) * waiting(bar) as f64 / deepest as f64).max(1.0);
-        context.fill_rect(x, floor - h, right - x, h);
-    }
-}
-
-/// Time labels on whole steps in the browser's time zone, as often as they fit, and only where they
-/// fit whole. Steps under a day print the time, and longer ones the date.
-fn axis(
-    context: &CanvasRenderingContext2d,
-    from: i64,
-    span_s: i64,
-    width: f64,
-    height: f64,
-    color: Rgb,
-) {
-    #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
-    let per_second = width / span_s as f64;
-    let every = LABEL_EVERY_S
-        .into_iter()
-        .find(|every| {
-            #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
-            let every = *every as f64;
-            every * per_second >= LABEL_GAP
-        })
-        .unwrap_or(LABEL_EVERY_S[LABEL_EVERY_S.len() - 1]);
+/// The chart's time labels in the browser's time zone, where they fit whole.
+fn axis(context: &CanvasRenderingContext2d, chart: &Chart, from: i64, height: f64, color: Rgb) {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
@@ -614,26 +503,22 @@ fn axis(
     let offset_s =
         -(js_sys::Date::new(&(from as f64 * 1_000.0).into()).get_timezone_offset() * 60.0) as i64;
     context.set_fill_style_str(&color.css());
-    let mut at = (from + offset_s).div_euclid(every) * every + every - offset_s;
-    while at < from + span_s {
-        let text = if every >= 86_400 {
-            clock(UnixTime(at), true)
+    for tick in chart.ticks(offset_s) {
+        let text = if tick.dated {
+            clock(tick.at, true)
                 .split(' ')
                 .take(3)
                 .collect::<Vec<_>>()
                 .join(" ")
         } else {
-            clock(UnixTime(at), false)[..5].to_owned()
+            clock(tick.at, false)[..5].to_owned()
         };
-        #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
-        let x = LABELS + (at - from) as f64 * per_second;
         let text_w = context
             .measure_text(&text)
             .map_or(0.0, |metrics| metrics.width());
-        if x + text_w <= LABELS + width {
-            let _ = context.fill_text(&text, x, height - 4.0);
+        if tick.x + text_w <= chart.right() {
+            let _ = context.fill_text(&text, tick.x, height - 4.0);
         }
-        at += every;
     }
 }
 
