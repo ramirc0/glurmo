@@ -96,6 +96,32 @@ impl Column<'_> {
 }
 
 impl Usage {
+    /// What to read for a chart `span_s` long that ends at `end`, or at `now` while it follows now, with
+    /// no steps yet: a span either side as far as now, so a pan draws at once, in steps that suit the
+    /// span.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::UnixTime;
+    /// use glurmo_model::usage::Usage;
+    ///
+    /// let now = UnixTime(1_000_000);
+    /// let live = Usage::around(86_400, None, now);
+    /// assert_eq!((live.from, live.to, live.step_s), (UnixTime(827_200), now, 300));
+    /// let panned = Usage::around(3_600, Some(UnixTime(500_000)), now);
+    /// assert_eq!((panned.from, panned.to), (UnixTime(492_800), UnixTime(503_600)));
+    /// ```
+    pub fn around(span_s: i64, end: Option<UnixTime>, now: UnixTime) -> Self {
+        let end = end.map_or(now.0, |end| end.0.min(now.0));
+        Self {
+            from: UnixTime(end - 2 * span_s),
+            to: UnixTime((end + span_s).min(now.0)),
+            step_s: step_for(span_s),
+            steps: Vec::new(),
+        }
+    }
+
     /// Core-seconds held by each login or partition in steps that start from `from` up to `to`.
     ///
     /// # Examples

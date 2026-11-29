@@ -7,7 +7,7 @@ use std::time::Duration;
 use glurmo_model::layout::Layout;
 use glurmo_model::palette::Palette;
 use glurmo_model::theme::Theme;
-use glurmo_model::usage::{Step, Usage, step_for};
+use glurmo_model::usage::{Step, Usage};
 use glurmo_model::{Delta, Snapshot, UnixTime};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -211,19 +211,13 @@ pub fn watch_usage(state: State) {
 
 /// Usage by login for a span of `span_s` ending at `end`, or now, with a span either side as far as now.
 async fn usage(span_s: i64, end: Option<UnixTime>) -> Result<Usage, Unread> {
-    let now = crate::paint::now().0;
-    let end = end.map_or(now, |end| end.0.min(now));
-    let from = end - 2 * span_s;
-    let to = (end + span_s).min(now);
-    let step_s = step_for(span_s);
-    let url = format!("/api/usage?from={from}&to={to}&step={step_s}&by=login");
-    let rows: Vec<Step> = fetch(&url).await?;
-    Ok(Usage {
-        from: UnixTime(from),
-        to: UnixTime(to),
-        step_s,
-        steps: rows,
-    })
+    let usage = Usage::around(span_s, end, crate::paint::now());
+    let url = format!(
+        "/api/usage?from={}&to={}&step={}&by=login",
+        usage.from.0, usage.to.0, usage.step_s
+    );
+    let steps: Vec<Step> = fetch(&url).await?;
+    Ok(Usage { steps, ..usage })
 }
 
 /// Reads JSON from `url` on the server. A redirect is not followed, because it leads to a login page on

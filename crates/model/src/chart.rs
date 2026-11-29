@@ -26,6 +26,154 @@ const LABEL_GAP: f64 = 90.0;
 pub const FLIP: f64 = 170.0;
 /// A day. Ticks this far apart or more label the date rather than the time.
 pub const DAY_S: i64 = 86_400;
+/// The shortest and longest spans a timeline zooms to: an hour, and 90 days.
+pub const SPANS_S: (i64, i64) = (3_600, 90 * 86_400);
+/// How much one pixel of wheel zooms.
+const ZOOM_PER_PX: f64 = 0.002;
+
+/// What a chart's timeline was moved to show: a span, and an end.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::chart::Timeline;
+///
+/// let following = Timeline::default();
+/// assert_eq!((following.span_s, following.end), (None, None));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[must_use]
+pub struct Timeline {
+    /// How long, in seconds, or `None` for the view's own span.
+    pub span_s: Option<i64>,
+    /// Where it ends, or `None` to follow now.
+    pub end: Option<UnixTime>,
+}
+
+impl Timeline {
+    /// The stretch it shows of `usage`, `span_s` long unless a span was picked. While it follows now,
+    /// it ends where `usage` was read up to.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::UnixTime;
+    /// use glurmo_model::chart::{Stretch, Timeline};
+    /// use glurmo_model::usage::Usage;
+    ///
+    /// let usage = Usage { to: UnixTime(90_000), ..Usage::default() };
+    /// let stretch = Timeline::default().stretch(86_400, &usage);
+    /// assert_eq!(stretch, Stretch { from: 3_600, span_s: 86_400 });
+    /// let panned = Timeline { span_s: Some(3_600), end: Some(UnixTime(50_000)) };
+    /// assert_eq!(panned.stretch(86_400, &usage), Stretch { from: 46_400, span_s: 3_600 });
+    /// ```
+    pub fn stretch(self, span_s: i64, usage: &Usage) -> Stretch {
+        let span_s = self.span_s.unwrap_or(span_s);
+        let end = self.end.map_or(usage.to.0, |end| end.0);
+        Stretch {
+            from: end - span_s,
+            span_s,
+        }
+    }
+
+    /// Moved `by_s` seconds later, following now again once it reaches `now`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::UnixTime;
+    /// use glurmo_model::chart::Timeline;
+    ///
+    /// let now = UnixTime(100_000);
+    /// let back = Timeline::default().panned(-3_600, now);
+    /// assert_eq!(back.end, Some(UnixTime(96_400)));
+    /// assert_eq!(back.panned(7_200, now).end, None, "past now, it follows now");
+    /// ```
+    pub fn panned(self, by_s: i64, now: UnixTime) -> Self {
+        let end = self.end.unwrap_or(now).0;
+        Self {
+            end: follow(end + by_s, now),
+            ..self
+        }
+    }
+
+    /// Zoomed by `wheel_px` pixels of wheel, out for more than 0, around the moment `before_end_s`
+    /// before its end, which stays where it was. It spans `span_s` unless a span was picked. One that
+    /// follows now goes on following it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::UnixTime;
+    /// use glurmo_model::chart::Timeline;
+    ///
+    /// let now = UnixTime(1_000_000);
+    /// let following = Timeline::default().zoomed(86_400, -100_000.0, 0.0, now);
+    /// assert_eq!(following, Timeline { span_s: Some(3_600), end: None }, "no shorter than an hour");
+    /// let panned = Timeline { span_s: Some(7_200), end: Some(UnixTime(500_000)) };
+    /// let zoomed = panned.zoomed(86_400, -346.6, 3_600.0, now);
+    /// assert_eq!(zoomed.span_s, Some(3_600), "halved");
+    /// assert_eq!(zoomed.end, Some(UnixTime(498_200)), "the middle stays put");
+    /// ```
+    pub fn zoomed(self, span_s: i64, wheel_px: f64, before_end_s: f64, now: UnixTime) -> Self {
+        let span = self.span_s.unwrap_or(span_s);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            reason = "seconds fit in an f64 and back"
+        )]
+        let zoomed =
+            ((span as f64 * (wheel_px * ZOOM_PER_PX).exp()) as i64).clamp(SPANS_S.0, SPANS_S.1);
+        let end = self.end.unwrap_or(now).0;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            reason = "seconds fit in an f64 and back"
+        )]
+        let anchored = end - (before_end_s * (1.0 - zoomed as f64 / span as f64)) as i64;
+        Self {
+            span_s: Some(zoomed),
+            end: self.end.and_then(|_| follow(anchored, now)),
+        }
+    }
+
+    /// The timeline that shows moments `a` and `b` edge to edge, as a drag selects them. A stretch
+    /// shorter than the shortest span widens around its middle, and one longer than the longest keeps
+    /// its end. It follows now once it reaches `now`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::UnixTime;
+    /// use glurmo_model::chart::Timeline;
+    ///
+    /// let now = UnixTime(1_000_000);
+    /// let picked = Timeline::spanning(UnixTime(30_000), UnixTime(10_000), now);
+    /// assert_eq!(picked, Timeline { span_s: Some(20_000), end: Some(UnixTime(30_000)) });
+    /// let short = Timeline::spanning(UnixTime(10_000), UnixTime(10_600), now);
+    /// assert_eq!(short, Timeline { span_s: Some(3_600), end: Some(UnixTime(12_100)) });
+    /// let long = Timeline::spanning(UnixTime(0), UnixTime(100 * 86_400), UnixTime(i64::MAX));
+    /// assert_eq!(long, Timeline { span_s: Some(90 * 86_400), end: Some(UnixTime(100 * 86_400)) });
+    /// ```
+    pub fn spanning(a: UnixTime, b: UnixTime, now: UnixTime) -> Self {
+        let (from, to) = (a.0.min(b.0), a.0.max(b.0));
+        let span = (to - from).clamp(SPANS_S.0, SPANS_S.1);
+        let end = if to - from < span {
+            from + (to - from) / 2 + span / 2
+        } else {
+            to
+        };
+        Self {
+            span_s: Some(span),
+            end: follow(end, now),
+        }
+    }
+}
+
+/// An end at `end`, or `None` to follow now once it reaches `now`.
+fn follow(end: i64, now: UnixTime) -> Option<UnixTime> {
+    (end < now.0).then_some(UnixTime(end))
+}
 
 /// The stretch of time a chart shows.
 ///

@@ -100,7 +100,7 @@ fn App() -> impl IntoView {
                 let speed = key
                     .parse::<usize>()
                     .ok()
-                    .and_then(|n| replay::SPEEDS.get(n - 1));
+                    .and_then(|n| glurmo_model::replay::SPEEDS.get(n - 1));
                 replay::play(state, speed.copied());
             }
             "e" if !state.tv => editor.open(state),

@@ -9,6 +9,7 @@ pub mod highlight;
 pub mod jobs;
 pub mod layout;
 pub mod palette;
+pub mod replay;
 pub mod sse;
 pub mod summary;
 pub mod theme;

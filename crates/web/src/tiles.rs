@@ -14,9 +14,9 @@ use leptos::prelude::*;
 use web_sys::CanvasRenderingContext2d;
 
 use crate::paint::{Rgb, Surface, painted};
-use crate::replay::{Cell, Effect, Effects};
 use crate::state::State;
 use crate::tip::Placed;
+use glurmo_model::replay::{Cell, Effect, Effects};
 
 /// Lights what the pointer is on: the job that holds a core or GPU, else the node. Clears what it lit
 /// once the pointer leaves the tiles. Highlights from elsewhere stay until the pointer finds a tile.
@@ -109,7 +109,7 @@ pub fn Tiles(group: Grouping) -> impl IntoView {
                         highlight: highlight.as_ref(),
                         coloring: &coloring,
                         now,
-                        effects: playhead.map(|playhead| (&engine.effects, playhead.at)),
+                        effects: playhead.map(|playhead| (&engine.reel.effects, playhead.at)),
                     };
                     ink.board(&groups, &board);
                 });

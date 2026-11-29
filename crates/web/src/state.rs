@@ -6,11 +6,13 @@ use std::collections::BTreeMap;
 use leptos::prelude::*;
 
 use crate::feed::Unread;
-use crate::replay::{Engine, Playhead};
+use crate::replay::Engine;
 use crate::tree::Path;
+use glurmo_model::chart::Timeline;
 use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::{Layout, Pane};
 use glurmo_model::palette::{Coloring, Palette};
+use glurmo_model::replay::Playhead;
 use glurmo_model::summary::Ticker;
 use glurmo_model::theme::{DEFAULT_THEME, Theme};
 use glurmo_model::usage::Usage;
@@ -132,15 +134,6 @@ impl RowHighlights {
     }
 }
 
-/// What stretch of time the History panels show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Timeline {
-    /// How long, in seconds, or `None` for the layout's span.
-    pub span_s: Option<i64>,
-    /// Where it ends, or `None` to follow now.
-    pub end: Option<UnixTime>,
-}
-
 /// What the address asks for, as in `?layout=tv&theme=rose-pine-dawn&palette=mono&me=otter&tv&at=1794700000&speed=60`.
 pub struct Address {
     /// The layout.
@@ -239,9 +232,9 @@ impl State {
         let coloring = Memo::new(move |_| {
             palette.with(|palette| {
                 let palette = palette.as_ref()?;
-                let (span_s, end) = (history_span_s(), timeline.with(|timeline| timeline.end));
+                let (span_s, shown) = (history_span_s(), timeline.get());
                 Some(usage.with(|usage| {
-                    let used = used_over(usage, end, span_s);
+                    let used = used_over(usage, shown, span_s);
                     cluster.with(|cluster| {
                         occupancy.with(|occupancy| palette.coloring_over(cluster, occupancy, &used))
                     })
@@ -305,18 +298,18 @@ impl State {
     }
 }
 
-/// Core-seconds each login held over the `span_s` the timeline shows, which ends at `end` or where
-/// `usage` was read up to. Nothing when usage could not be read.
+/// Core-seconds each login held over the stretch the timeline shows, `span_s` long unless it picked a
+/// span. Nothing when usage could not be read.
 fn used_over(
     usage: &Result<Usage, Unread>,
-    end: Option<UnixTime>,
+    timeline: Timeline,
     span_s: i64,
 ) -> std::collections::HashMap<&str, u64> {
     usage.as_ref().map_or_else(
         |_| std::collections::HashMap::new(),
         |usage| {
-            let to = end.map_or(usage.to.0, |end| end.0);
-            usage.totals(to - span_s, to)
+            let stretch = timeline.stretch(span_s, usage);
+            usage.totals(stretch.from, stretch.from + stretch.span_s)
         },
     )
 }

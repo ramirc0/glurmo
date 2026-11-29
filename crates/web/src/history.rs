@@ -5,26 +5,21 @@
 
 use std::collections::HashMap;
 
-use glurmo_model::chart::{Band, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, Stretch};
+use glurmo_model::chart::{Band, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, SPANS_S, Timeline};
 use glurmo_model::layout::{Span, StackBy};
 use glurmo_model::units::thousands;
-use glurmo_model::usage::Usage;
 use glurmo_model::{Login, UnixTime};
 use leptos::prelude::*;
 use web_sys::CanvasRenderingContext2d;
 
 use crate::paint::{Rgb, Surface, clock, painted};
-use crate::replay::{self, SPEEDS};
-use crate::state::{State, Timeline};
+use glurmo_model::replay::{NEAR_NOW_S, SPEEDS};
 
-/// The shortest and longest edges the timeline zooms to: an hour, and 90 days.
-const SPANS_S: (i64, i64) = (3_600, 90 * 86_400);
+use crate::replay;
+use crate::state::State;
+
 /// How far the pointer moves before a press is a drag rather than a click.
 const DRAG_PX: f64 = 4.0;
-/// How much one pixel of wheel zooms.
-const ZOOM_PER_PX: f64 = 0.002;
-/// A click this close to now goes back to live rather than replaying.
-const NEAR_NOW_S: f64 = 60.0;
 
 /// The history panel, showing `span` unless the timeline picks another.
 #[component]
@@ -49,11 +44,7 @@ pub fn History(span: Span, stack: StackBy) -> impl IntoView {
                 Ok(_) => return note(context, "no history here", muted),
                 Err(error) => return note(context, &format!("no history: {error}"), muted),
             };
-            let span_s = span_s();
-            let stretch = Stretch {
-                from: chart_end(state, usage) - span_s,
-                span_s,
-            };
+            let stretch = state.timeline.get().stretch(span_s(), usage);
             let Some(chart) = state
                 .cluster
                 .with(|cluster| Chart::lay_out(usage, cluster, stack, stretch, width, height))
@@ -163,11 +154,10 @@ fn Scrub(span_s: Signal<i64>, children: Children) -> impl IntoView {
             return;
         };
         if held.moved {
-            let (span, end) = zoom_to(held.at, moment(state, &spot));
-            state.timeline.set(Timeline {
-                span_s: Some(span),
-                end: follow_now(end),
-            });
+            let (a, b) = (UnixTime(held.at), UnixTime(moment(state, &spot)));
+            state
+                .timeline
+                .set(Timeline::spanning(a, b, crate::paint::now()));
             return;
         }
         if spot.x < LABELS {
@@ -196,7 +186,7 @@ fn Scrub(span_s: Signal<i64>, children: Children) -> impl IntoView {
             return;
         };
         event.prevent_default();
-        let end = base.end.map_or_else(|| crate::paint::now().0, |end| end.0);
+        let now = crate::paint::now();
         let next = if event.ctrl_key() || event.shift_key() {
             // Browsers turn a shifted wheel into a horizontal one.
             let wheel = if event.delta_y() == 0.0 {
@@ -204,23 +194,7 @@ fn Scrub(span_s: Signal<i64>, children: Children) -> impl IntoView {
             } else {
                 event.delta_y()
             };
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_precision_loss,
-                reason = "seconds fit in an f64 and back"
-            )]
-            let zoomed =
-                ((span as f64 * (wheel * ZOOM_PER_PX).exp()) as i64).clamp(SPANS_S.0, SPANS_S.1);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_precision_loss,
-                reason = "seconds fit in an f64 and back"
-            )]
-            let anchored = end - (spot.before_end_s * (1.0 - zoomed as f64 / span as f64)) as i64;
-            Timeline {
-                span_s: Some(zoomed),
-                end: base.end.and_then(|_| follow_now(anchored)),
-            }
+            base.zoomed(span, wheel, spot.before_end_s, now)
         } else {
             let wheel = if event.delta_x().abs() > event.delta_y().abs() {
                 event.delta_x()
@@ -228,11 +202,7 @@ fn Scrub(span_s: Signal<i64>, children: Children) -> impl IntoView {
                 event.delta_y()
             };
             #[expect(clippy::cast_possible_truncation, reason = "seconds fit in an i64")]
-            let shift = (wheel * spot.per_px) as i64;
-            Timeline {
-                end: follow_now(end + shift),
-                ..base
-            }
+            base.panned((wheel * spot.per_px) as i64, now)
         };
         wheeling.set_value(Some(next));
         if pending.is_none() {
@@ -271,10 +241,12 @@ fn Scrub(span_s: Signal<i64>, children: Children) -> impl IntoView {
             }}
             {move || {
                 let at = state.replay.get()?.at;
-                let span_s = span_s.get();
-                let end = state.usage.with(|usage| Some(chart_end(state, usage.as_ref().ok()?)))?;
+                let timeline = state.timeline.get();
+                let stretch = state
+                    .usage
+                    .with(|usage| Some(timeline.stretch(span_s.get(), usage.as_ref().ok()?)))?;
                 #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
-                let share = (at - (end - span_s) as f64) / span_s as f64;
+                let share = (at - stretch.from as f64) / stretch.span_s as f64;
                 (0.0..=1.0).contains(&share).then(|| {
                     let left = format!("calc({LABELS}px + {share} * (100% - {LABELS}px))");
                     view! { <div class="playhead" style:left=left></div> }
@@ -318,18 +290,6 @@ fn moment(state: State, spot: &Spot) -> i64 {
     view_end(state) - before_end
 }
 
-/// The span and end that show moments `a` and `b` edge to edge. A stretch shorter than the shortest
-/// span widens around its middle, and one longer than the longest keeps its end.
-fn zoom_to(a: i64, b: i64) -> (i64, i64) {
-    let (from, to) = (a.min(b), a.max(b));
-    let span = (to - from).clamp(SPANS_S.0, SPANS_S.1);
-    if to - from < span {
-        (span, from + (to - from) / 2 + span / 2)
-    } else {
-        (span, to)
-    }
-}
-
 /// Where a pointer is on the timeline.
 struct Spot {
     /// From the timeline's left edge, in CSS pixels.
@@ -363,25 +323,12 @@ impl Spot {
     }
 }
 
-/// Where the chart ends: where the timeline was panned to, else where `usage` was read up to.
-fn chart_end(state: State, usage: &Usage) -> i64 {
-    state
-        .timeline
-        .with(|timeline| timeline.end)
-        .map_or(usage.to.0, |end| end.0)
-}
-
 /// Where the timeline ends now, in seconds since the epoch.
 fn view_end(state: State) -> i64 {
     state
         .timeline
         .with_untracked(|timeline| timeline.end)
         .map_or_else(|| crate::paint::now().0, |end| end.0)
-}
-
-/// An end at `end`, or `None` to follow now once it reaches now.
-fn follow_now(end: i64) -> Option<UnixTime> {
-    (end < crate::paint::now().0).then_some(UnixTime(end))
 }
 
 /// Where the timeline ends, when it does not follow now. The span picker shows the span.
@@ -531,27 +478,6 @@ mod tests {
         assert_eq!(parse_span("90d").map(length).as_deref(), Some("90d"));
         assert_eq!(parse_span("36h").map(length).as_deref(), Some("36h"));
         assert_eq!(parse_span("48h").map(length).as_deref(), Some("2d"));
-    }
-
-    #[test]
-    fn a_selection_zooms_to_its_edges() {
-        assert_eq!(zoom_to(10_000, 30_000), (20_000, 30_000));
-        assert_eq!(
-            zoom_to(30_000, 10_000),
-            (20_000, 30_000),
-            "a drag to the left"
-        );
-    }
-
-    #[test]
-    fn a_short_selection_widens_around_its_middle() {
-        assert_eq!(zoom_to(10_000, 10_600), (3_600, 10_300 + 1_800));
-        let (span, end) = zoom_to(0, 100 * 86_400);
-        assert_eq!(
-            (span, end),
-            (90 * 86_400, 100 * 86_400),
-            "a long one keeps its end"
-        );
     }
 
     #[test]
