@@ -9,9 +9,10 @@ use glurmo_model::units::horizon;
 use leptos::prelude::*;
 
 use crate::colormap::{COLORMAPS, sampled};
-use crate::editor::{Editor, file_name_for};
+use crate::editor::Editor;
 use crate::state::State;
 use crate::theme_editor::color_input;
+use glurmo_model::library::file_name_for;
 use glurmo_model::units::read_span;
 
 /// The id of the list of names a bound row suggests.

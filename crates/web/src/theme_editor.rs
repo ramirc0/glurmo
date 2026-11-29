@@ -5,8 +5,9 @@ use glurmo_model::theme::{Color, Theme};
 use leptos::prelude::*;
 
 use crate::base16;
-use crate::editor::{Editor, file_name_for};
+use crate::editor::Editor;
 use crate::state::State;
+use glurmo_model::library::file_name_for;
 
 /// The names of the colors [`colors`] and [`colors_mut`] list, in their order.
 const NAMES: [&str; 9] = [

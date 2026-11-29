@@ -24,7 +24,6 @@ mod state;
 mod theme_editor;
 mod tiles;
 mod tip;
-mod tree;
 
 use std::collections::BTreeMap;
 use std::time::Duration;

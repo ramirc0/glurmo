@@ -40,6 +40,75 @@ pub fn after<'a, T>(entries: &'a BTreeMap<String, T>, name: &str) -> Option<&'a 
     entries.keys().find(|entry| entry.as_str() > name)
 }
 
+/// Why `name` cannot be a file name, if it cannot. Names stay to letters, digits, `-` and `_`, so
+/// they need no quoting in an address or a shell.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::library::file_name_problem;
+///
+/// assert_eq!(file_name_problem("tv-lab_2"), None);
+/// assert!(file_name_problem("../tv").is_some());
+/// ```
+pub fn file_name_problem(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("Give it a file name.".to_owned());
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    (!name.chars().all(plain))
+        .then(|| format!("{name:?} has characters other than letters, digits, - and _."))
+}
+
+/// A file name made from a display name, such as `rose-pine-dawn` from `Rosé Pine Dawn`.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::library::file_name_for;
+///
+/// assert_eq!(file_name_for("Rosé Pine Dawn"), "rose-pine-dawn");
+/// ```
+pub fn file_name_for(name: &str) -> String {
+    let mut file = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            file.push(c);
+        } else if let Some(plain) = unaccented(c) {
+            file.push_str(plain);
+        } else if !file.is_empty() && !file.ends_with('-') {
+            file.push('-');
+        }
+    }
+    file.trim_end_matches('-').to_owned()
+}
+
+/// A lowercase Latin letter with its accent dropped, such as `e` for `é`.
+fn unaccented(c: char) -> Option<&'static str> {
+    Some(match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
+        'ğ' => "g",
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' | 'ı' => "i",
+        'ł' | 'ľ' => "l",
+        'ñ' | 'ń' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => "o",
+        'œ' => "oe",
+        'ř' => "r",
+        'ß' => "ss",
+        'ś' | 'š' | 'ş' => "s",
+        'ť' | 'ţ' => "t",
+        'þ' => "th",
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' | 'ų' => "u",
+        'ý' | 'ÿ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,5 +131,21 @@ mod tests {
         assert_eq!(next(""), Some("dawn"), "the empty name comes first");
         assert_eq!(next("dawn"), Some("moon"));
         assert_eq!(next("moon"), None);
+    }
+
+    #[test]
+    fn file_names_stay_plain() {
+        assert_eq!(file_name_problem("tv-lab_2"), None);
+        assert!(file_name_problem("").is_some());
+        assert!(file_name_problem("../tv").is_some());
+        assert!(file_name_problem("my tv").is_some());
+    }
+
+    #[test]
+    fn display_names_become_file_names() {
+        assert_eq!(file_name_for("Rosé Pine Dawn"), "rose-pine-dawn");
+        assert_eq!(file_name_for("ÉCOLE Straße"), "ecole-strasse");
+        assert_eq!(file_name_for("  Gruvbox (dark)  "), "gruvbox-dark");
+        assert_eq!(file_name_for("---"), "");
     }
 }

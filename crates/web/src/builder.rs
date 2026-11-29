@@ -1,37 +1,15 @@
 //! The panel builder: covers to pick panels by and drag them onto each other to swap them, grips to
 //! resize panes by, and the sidebar half that edits the picked pane.
 
-use glurmo_model::layout::{Direction, Grouping, Pane, Path, QueueBy, Size, Span, StackBy};
+use glurmo_model::layout::{
+    Direction, Grouping, Pane, Path, QueueBy, Size, Span, StackBy, dragged,
+};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, PointerEvent};
 
 use crate::editor::Editor;
 use crate::state::State;
-use crate::tree::{self, dragged, size_mut};
-
-/// Every panel, with the options a new one starts with.
-const PANELS: [Pane; 12] = [
-    Pane::Header,
-    Pane::Tiles {
-        group: Grouping::Hardware,
-    },
-    Pane::Users,
-    Pane::Groups,
-    Pane::Queue {
-        by: QueueBy::Partition,
-    },
-    Pane::Partitions,
-    Pane::Nodes,
-    Pane::History {
-        span: Span::Hours(24),
-        stack: StackBy::FirstSeen,
-    },
-    Pane::Mine,
-    Pane::Jobs,
-    Pane::Ticker,
-    Pane::Keys,
-];
 
 /// The smallest a pane may be dragged to, in CSS pixels.
 const MIN_PANE: f64 = 24.0;
@@ -82,7 +60,7 @@ pub fn Cover(tag: String, path: Path) -> impl IntoView {
                 let to = here.get_value();
                 if let Some(from) = editor.carried.get_untracked() {
                     edit(state, |root| {
-                        tree::swap(root, &from, &to);
+                        root.swap(&from, &to);
                     });
                     editor.picked.set(to);
                 }
@@ -321,7 +299,7 @@ fn PaneControls(picked: Picked) -> impl IntoView {
     let split = move |direction: Direction| {
         let mut copy = None;
         edit(state, |root| {
-            copy = path.with_value(|path| tree::split(root, path, direction));
+            copy = path.with_value(|path| root.split(path, direction));
         });
         if let Some(copy) = copy {
             editor.picked.set(copy);
@@ -330,7 +308,7 @@ fn PaneControls(picked: Picked) -> impl IntoView {
     let remove = move |_| {
         let mut parent = None;
         edit(state, |root| {
-            parent = path.with_value(|path| tree::remove(root, path));
+            parent = path.with_value(|path| root.remove(path));
         });
         if let Some(parent) = parent {
             editor.picked.set(parent);
@@ -364,19 +342,19 @@ fn SizeControl(path: Path) -> impl IntoView {
         state.draft_layout.with(|draft| {
             draft
                 .as_ref()
-                .and_then(|layout| path.with_value(|path| tree::size(&layout.root, path)))
+                .and_then(|layout| path.with_value(|path| layout.root.size(path)))
         })
     };
     let set = move |change: &dyn Fn(Size) -> Size| {
         edit(state, |root| {
-            if let Some(size) = path.with_value(|path| size_mut(root, path)) {
+            if let Some(size) = path.with_value(|path| root.size_mut(path)) {
                 *size = change(*size);
             }
         });
     };
-    let kinds = ["Length", "Percentage", "Fill", "Min"].map(|kind| {
+    let kinds = Size::KINDS.map(|kind| {
         view! {
-            <option value=kind selected=move || size().is_some_and(|size| size_parts(size).0 == kind)>
+            <option value=kind selected=move || size().is_some_and(|size| size.kind() == kind)>
                 {kind}
             </option>
         }
@@ -387,40 +365,20 @@ fn SizeControl(path: Path) -> impl IntoView {
             <span class="pair">
                 <select on:change=move |event| {
                     let kind = event_target_value(&event);
-                    set(&|size| size_of(&kind, size_parts(size).1));
+                    set(&|size| Size::of(&kind, size.count()));
                 }>{kinds}</select>
                 <input
                     type="number"
                     min="1"
-                    prop:value=move || size().map(|size| size_parts(size).1.to_string())
+                    prop:value=move || size().map(|size| size.count().to_string())
                     on:input=move |event| {
                         if let Ok(value) = event_target_value(&event).parse::<u16>() {
-                            set(&|size| size_of(size_parts(size).0, value.max(1)));
+                            set(&|size| Size::of(size.kind(), value.max(1)));
                         }
                     }
                 />
             </span>
         </label>
-    }
-}
-
-/// A size's kind and number.
-fn size_parts(size: Size) -> (&'static str, u16) {
-    match size {
-        Size::Length(value) => ("Length", value),
-        Size::Percentage(value) => ("Percentage", value),
-        Size::Fill(value) => ("Fill", value),
-        Size::Min(value) => ("Min", value),
-    }
-}
-
-/// The size of kind `kind` with number `value`.
-fn size_of(kind: &str, value: u16) -> Size {
-    match kind {
-        "Length" => Size::Length(value),
-        "Percentage" => Size::Percentage(value.min(100)),
-        "Min" => Size::Min(value),
-        _ => Size::Fill(value),
     }
 }
 
@@ -482,11 +440,11 @@ fn PanelControl(
     };
     let choose = move |event: leptos::ev::Event| {
         let chosen = event_target_value(&event);
-        if let Some(new) = PANELS.iter().find(|panel| panel.kind() == chosen) {
+        if let Some(new) = Pane::PANELS.iter().find(|panel| panel.kind() == chosen) {
             replace(new.clone());
         }
     };
-    let kinds = PANELS
+    let kinds = Pane::PANELS
         .iter()
         .map(|panel| {
             let name = panel.kind();
@@ -601,33 +559,5 @@ fn SpanControl(
                 </select>
             </span>
         </label>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_panel_has_its_own_kind() {
-        let mut kinds: Vec<_> = PANELS.iter().map(Pane::kind).collect();
-        kinds.sort_unstable();
-        kinds.dedup();
-        assert_eq!(kinds.len(), PANELS.len());
-        assert!(!kinds.contains(&"Split"));
-    }
-
-    #[test]
-    fn sizes_come_apart_and_back() {
-        for size in [
-            Size::Length(2),
-            Size::Percentage(70),
-            Size::Fill(1),
-            Size::Min(10),
-        ] {
-            let (kind, value) = size_parts(size);
-            assert_eq!(size_of(kind, value), size);
-        }
-        assert_eq!(size_of("Percentage", 250), Size::Percentage(100));
     }
 }

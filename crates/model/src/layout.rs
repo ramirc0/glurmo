@@ -450,3 +450,499 @@ impl Span {
         }
     }
 }
+
+impl Pane {
+    /// Every panel, with the options a new one starts with, as a panel builder offers them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Pane;
+    ///
+    /// assert!(Pane::PANELS.iter().all(|panel| panel.kind() != "Split"));
+    /// ```
+    pub const PANELS: [Self; 12] = [
+        Self::Header,
+        Self::Tiles {
+            group: Grouping::Hardware,
+        },
+        Self::Users,
+        Self::Groups,
+        Self::Queue {
+            by: QueueBy::Partition,
+        },
+        Self::Partitions,
+        Self::Nodes,
+        Self::History {
+            span: Span::Hours(24),
+            stack: StackBy::FirstSeen,
+        },
+        Self::Mine,
+        Self::Jobs,
+        Self::Ticker,
+        Self::Keys,
+    ];
+
+    /// The size of the pane at `path` in its split. The root has none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path, Size};
+    ///
+    /// let root = Pane::Split(Direction::Vertical, vec![(Size::Length(2), Pane::Header)]);
+    /// assert_eq!(root.size(&Path::root().child(0)), Some(Size::Length(2)));
+    /// assert_eq!(root.size(&Path::root()), None);
+    /// ```
+    pub fn size(&self, path: &Path) -> Option<Size> {
+        let (parent, index) = path.parent()?;
+        match self.at(&parent)? {
+            Self::Split(_, children) => children.get(index).map(|(size, _)| *size),
+            _ => None,
+        }
+    }
+
+    /// The size of the pane at `path` in its split, to change. The root has none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path, Size};
+    ///
+    /// let mut root = Pane::Split(Direction::Vertical, vec![(Size::Length(2), Pane::Header)]);
+    /// *root.size_mut(&Path::root().child(0)).unwrap() = Size::Fill(1);
+    /// assert_eq!(root.size(&Path::root().child(0)), Some(Size::Fill(1)));
+    /// ```
+    pub fn size_mut(&mut self, path: &Path) -> Option<&mut Size> {
+        let (parent, index) = path.parent()?;
+        match self.at_mut(&parent)? {
+            Self::Split(_, children) => children.get_mut(index).map(|(size, _)| size),
+            _ => None,
+        }
+    }
+
+    /// Puts a copy of the pane at `path` beside it, running `direction`, and gives back the copy's
+    /// path. A split already running that way gains a pane. Otherwise the pane becomes a split of two.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path};
+    ///
+    /// let mut root = Pane::Users;
+    /// let copy = root.split(&Path::root(), Direction::Vertical).unwrap();
+    /// assert_eq!(root.at(&copy), Some(&Pane::Users));
+    /// ```
+    pub fn split(&mut self, path: &Path, direction: Direction) -> Option<Path> {
+        if let Some((parent, index)) = path.parent()
+            && let Some(Self::Split(running, children)) = self.at_mut(&parent)
+            && *running == direction
+        {
+            let copy = children.get(index)?.1.clone();
+            children.insert(index + 1, (Size::Fill(1), copy));
+            return Some(parent.child(index + 1));
+        }
+        let pane = self.at_mut(path)?;
+        let copy = pane.clone();
+        *pane = Self::Split(
+            direction,
+            vec![(Size::Fill(1), copy.clone()), (Size::Fill(1), copy)],
+        );
+        Some(path.child(1))
+    }
+
+    /// Takes out the pane at `path` and gives back the path of the split it was in. A split left with
+    /// one pane gives way to that pane. The root stays.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path};
+    ///
+    /// let mut root = Pane::Users;
+    /// let copy = root.split(&Path::root(), Direction::Vertical).unwrap();
+    /// assert_eq!(root.remove(&copy), Some(Path::root()));
+    /// assert_eq!(root, Pane::Users);
+    /// ```
+    pub fn remove(&mut self, path: &Path) -> Option<Path> {
+        let (parent, index) = path.parent()?;
+        let split = self.at_mut(&parent)?;
+        let Self::Split(_, children) = split else {
+            return None;
+        };
+        if index >= children.len() {
+            return None;
+        }
+        children.remove(index);
+        if children.len() == 1 {
+            let (_, only) = children.remove(0);
+            *split = only;
+        }
+        Some(parent)
+    }
+
+    /// Swaps the panes at `a` and `b`, each keeping the size of the slot it moves into. Nothing happens
+    /// when one holds the other.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, Path, Size};
+    ///
+    /// let mut root = Pane::Split(
+    ///     Direction::Vertical,
+    ///     vec![(Size::Length(2), Pane::Header), (Size::Fill(1), Pane::Users)],
+    /// );
+    /// let (top, bottom) = (Path::root().child(0), Path::root().child(1));
+    /// assert!(root.swap(&top, &bottom));
+    /// assert_eq!(root.at(&top), Some(&Pane::Users));
+    /// assert!(!root.swap(&Path::root(), &top), "the root holds every pane");
+    /// ```
+    pub fn swap(&mut self, a: &Path, b: &Path) -> bool {
+        if a.holds(b) || b.holds(a) {
+            return false;
+        }
+        let (Some(first), Some(second)) = (self.at(a).cloned(), self.at(b).cloned()) else {
+            return false;
+        };
+        if let Some(pane) = self.at_mut(a) {
+            *pane = second;
+        }
+        if let Some(pane) = self.at_mut(b) {
+            *pane = first;
+        }
+        true
+    }
+}
+
+impl Size {
+    /// The kinds of size, as layout files name them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Size;
+    ///
+    /// assert_eq!(Size::KINDS[0], Size::Length(1).kind());
+    /// ```
+    pub const KINDS: [&'static str; 4] = ["Length", "Percentage", "Fill", "Min"];
+
+    /// The kind of size, as layout files name it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Size;
+    ///
+    /// assert_eq!(Size::Percentage(70).kind(), "Percentage");
+    /// ```
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Length(_) => "Length",
+            Self::Percentage(_) => "Percentage",
+            Self::Fill(_) => "Fill",
+            Self::Min(_) => "Min",
+        }
+    }
+
+    /// Its number: lines or columns, a percentage, or a weight.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Size;
+    ///
+    /// assert_eq!(Size::Fill(2).count(), 2);
+    /// ```
+    pub fn count(self) -> u16 {
+        match self {
+            Self::Length(count)
+            | Self::Percentage(count)
+            | Self::Fill(count)
+            | Self::Min(count) => count,
+        }
+    }
+
+    /// The size of the kind named `kind` with number `count`, a percentage held to 100. A kind it does
+    /// not know fills.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::Size;
+    ///
+    /// assert_eq!(Size::of("Min", 10), Size::Min(10));
+    /// assert_eq!(Size::of("Percentage", 250), Size::Percentage(100));
+    /// ```
+    pub fn of(kind: &str, count: u16) -> Self {
+        match kind {
+            "Length" => Self::Length(count),
+            "Percentage" => Self::Percentage(count.min(100)),
+            "Min" => Self::Min(count),
+            _ => Self::Fill(count),
+        }
+    }
+}
+
+/// A split's sizes after the gap after pane `gap` was dragged, given each pane's length in pixels
+/// before and after.
+///
+/// A length or percentage beside the gap scales with its pane. When both panes beside the gap fill,
+/// every fill in the split is weighted by its share of the filled space, in percent. A minimum stays,
+/// because its pane's length does not say what the minimum should be.
+///
+/// # Examples
+///
+/// ```
+/// use glurmo_model::layout::{Size, dragged};
+///
+/// let sizes = [Size::Percentage(70), Size::Fill(1)];
+/// assert_eq!(
+///     dragged(&sizes, 0, &[700.0, 300.0], &[600.0, 400.0]),
+///     [Size::Percentage(60), Size::Fill(1)]
+/// );
+/// ```
+pub fn dragged(sizes: &[Size], gap: usize, before: &[f64], after: &[f64]) -> Vec<Size> {
+    let beside = |index: usize| index == gap || index == gap + 1;
+    let both_fill = matches!(
+        (sizes.get(gap), sizes.get(gap + 1)),
+        (Some(Size::Fill(_)), Some(Size::Fill(_)))
+    );
+    let filled: f64 = sizes
+        .iter()
+        .zip(after)
+        .filter(|(size, _)| matches!(size, Size::Fill(_)))
+        .map(|(_, length)| length)
+        .sum();
+    let scaled = |value: u16, index: usize| {
+        let (from, to) = (before[index], after[index]);
+        if from <= 0.0 {
+            return value;
+        }
+        whole(f64::from(value) * to / from)
+    };
+    sizes
+        .iter()
+        .enumerate()
+        .map(|(index, &size)| match size {
+            Size::Length(lines) if beside(index) => Size::Length(scaled(lines, index)),
+            Size::Percentage(share) if beside(index) => {
+                Size::Percentage(scaled(share, index).min(100))
+            }
+            Size::Fill(_) if both_fill && filled > 0.0 => {
+                Size::Fill(whole(100.0 * after[index] / filled))
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// `value` rounded to a whole number, at least 1.
+fn whole(value: f64) -> u16 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to u16"
+    )]
+    let whole = value.round().clamp(1.0, f64::from(u16::MAX)) as u16;
+    whole
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Header` over `Tiles | (Users / Ticker)`, sized as the built-in layouts are.
+    fn tree() -> Pane {
+        Pane::Split(
+            Direction::Vertical,
+            vec![
+                (Size::Length(2), Pane::Header),
+                (
+                    Size::Fill(1),
+                    Pane::Split(
+                        Direction::Horizontal,
+                        vec![
+                            (
+                                Size::Percentage(70),
+                                Pane::Tiles {
+                                    group: Grouping::Hardware,
+                                },
+                            ),
+                            (
+                                Size::Fill(1),
+                                Pane::Split(
+                                    Direction::Vertical,
+                                    vec![
+                                        (Size::Length(12), Pane::Users),
+                                        (Size::Fill(1), Pane::Ticker),
+                                    ],
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+        )
+    }
+
+    fn path(steps: &[usize]) -> Path {
+        steps
+            .iter()
+            .fold(Path::root(), |path, &index| path.child(index))
+    }
+
+    #[test]
+    fn paths_find_panes_and_their_sizes() {
+        let mut root = tree();
+        assert_eq!(root.at(&path(&[1, 1, 1])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&path(&[0, 0])), None, "a panel has no children");
+        assert_eq!(root.at(&path(&[5])), None);
+        assert_eq!(
+            root.size_mut(&path(&[1, 0])),
+            Some(&mut Size::Percentage(70))
+        );
+        assert_eq!(root.size_mut(&Path::root()), None);
+        assert_eq!(root.size(&path(&[1, 1, 0])), Some(Size::Length(12)));
+        assert_eq!(root.size(&Path::root()), None);
+        assert_eq!(path(&[1, 1]).parent(), Some((path(&[1]), 1)));
+        assert_eq!(
+            path(&[1, 1]).lineage(),
+            [Path::root(), path(&[1]), path(&[1, 1])]
+        );
+    }
+
+    #[test]
+    fn splitting_the_way_the_parent_runs_adds_a_sibling() {
+        let mut root = tree();
+        let copy = root.split(&path(&[1, 1, 0]), Direction::Vertical).unwrap();
+        assert_eq!(copy, path(&[1, 1, 1]));
+        assert_eq!(root.at(&copy), Some(&Pane::Users));
+        assert_eq!(root.at(&path(&[1, 1, 2])), Some(&Pane::Ticker));
+        assert_eq!(root.size_mut(&copy), Some(&mut Size::Fill(1)));
+    }
+
+    #[test]
+    fn splitting_across_the_parent_nests_a_split_in_the_same_slot() {
+        let mut root = tree();
+        let copy = root.split(&path(&[0]), Direction::Horizontal).unwrap();
+        assert_eq!(copy, path(&[0, 1]));
+        assert_eq!(root.size_mut(&path(&[0])), Some(&mut Size::Length(2)));
+        assert_eq!(root.at(&path(&[0, 0])), Some(&Pane::Header));
+        assert_eq!(root.at(&copy), Some(&Pane::Header));
+    }
+
+    #[test]
+    fn the_root_panel_splits_too() {
+        let mut root = Pane::Users;
+        let copy = root.split(&Path::root(), Direction::Vertical).unwrap();
+        assert_eq!(copy, path(&[1]));
+        assert!(matches!(&root, Pane::Split(Direction::Vertical, children) if children.len() == 2));
+    }
+
+    #[test]
+    fn removing_one_of_two_leaves_the_other_in_the_parents_slot() {
+        let mut root = tree();
+        assert_eq!(root.remove(&path(&[1, 1, 0])), Some(path(&[1, 1])));
+        assert_eq!(root.at(&path(&[1, 1])), Some(&Pane::Ticker));
+        assert_eq!(root.size_mut(&path(&[1, 1])), Some(&mut Size::Fill(1)));
+        assert_eq!(root.remove(&Path::root()), None);
+    }
+
+    #[test]
+    fn removing_one_of_three_keeps_the_split() {
+        let mut root = tree();
+        root.split(&path(&[1, 1, 0]), Direction::Vertical);
+        root.remove(&path(&[1, 1, 0]));
+        assert_eq!(root.at(&path(&[1, 1, 0])), Some(&Pane::Users));
+        assert_eq!(root.at(&path(&[1, 1, 1])), Some(&Pane::Ticker));
+    }
+
+    #[test]
+    fn swapping_moves_panes_between_slots_but_not_into_themselves() {
+        let mut root = tree();
+        assert!(root.swap(&path(&[0]), &path(&[1, 1, 1])));
+        assert_eq!(root.at(&path(&[0])), Some(&Pane::Ticker));
+        assert_eq!(root.at(&path(&[1, 1, 1])), Some(&Pane::Header));
+        assert_eq!(root.size_mut(&path(&[0])), Some(&mut Size::Length(2)));
+        let before = root.clone();
+        assert!(!root.swap(&path(&[1]), &path(&[1, 0])));
+        assert_eq!(root, before);
+    }
+
+    #[test]
+    fn dragging_scales_lengths_and_percentages_and_leaves_one_fill_alone() {
+        let sizes = [Size::Length(2), Size::Fill(1)];
+        assert_eq!(
+            dragged(&sizes, 0, &[40.0, 1000.0], &[61.0, 979.0]),
+            [Size::Length(3), Size::Fill(1)]
+        );
+        let sizes = [Size::Percentage(70), Size::Fill(1)];
+        assert_eq!(
+            dragged(&sizes, 0, &[700.0, 300.0], &[600.0, 400.0]),
+            [Size::Percentage(60), Size::Fill(1)]
+        );
+        let sizes = [Size::Min(10), Size::Length(4)];
+        assert_eq!(
+            dragged(&sizes, 0, &[300.0, 80.0], &[340.0, 40.0]),
+            [Size::Min(10), Size::Length(2)]
+        );
+    }
+
+    #[test]
+    fn dragging_between_two_fills_weighs_every_fill_by_its_share() {
+        let sizes = [
+            Size::Length(12),
+            Size::Fill(1),
+            Size::Fill(1),
+            Size::Fill(2),
+        ];
+        let after = [240.0, 150.0, 50.0, 200.0];
+        assert_eq!(
+            dragged(&sizes, 1, &[240.0, 100.0, 100.0, 200.0], &after),
+            [
+                Size::Length(12),
+                Size::Fill(38),
+                Size::Fill(13),
+                Size::Fill(50)
+            ]
+        );
+    }
+
+    #[test]
+    fn lengths_never_drop_to_zero() {
+        assert_eq!(
+            dragged(
+                &[Size::Length(2), Size::Fill(1)],
+                0,
+                &[40.0, 600.0],
+                &[2.0, 638.0]
+            ),
+            [Size::Length(1), Size::Fill(1)]
+        );
+    }
+
+    #[test]
+    fn every_panel_has_its_own_kind() {
+        let mut kinds: Vec<_> = Pane::PANELS.iter().map(Pane::kind).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(kinds.len(), Pane::PANELS.len());
+    }
+
+    #[test]
+    fn sizes_come_apart_and_back() {
+        for size in [
+            Size::Length(2),
+            Size::Percentage(70),
+            Size::Fill(1),
+            Size::Min(10),
+        ] {
+            assert_eq!(Size::of(size.kind(), size.count()), size);
+        }
+        assert_eq!(
+            Size::KINDS.map(|kind| Size::of(kind, 1).kind()),
+            Size::KINDS
+        );
+    }
+}
