@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_lost_server_counts_from_its_first_break() {
-        let mut view = fixtures::dashboard();
+        let mut view = gpui::TestAppContext::single().update(|cx| fixtures::dashboard(cx));
         let then = view.now;
         view.lost("connection refused".to_owned());
         view.tick(UnixTime(then.0 + 90));

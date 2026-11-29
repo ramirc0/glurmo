@@ -1,11 +1,13 @@
-//! The job list's panel: a title with the task counts, headings that sort, and rows that only draw
-//! while in view.
+//! The job list's panel: a title with the task counts, a search field and filter chips, headings that
+//! sort, and rows that only draw while in view.
 
 use std::ops::Range;
 
 use glurmo_model::highlight::Highlight;
+use glurmo_model::jobs::Phase;
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, Window, div, font, prelude::*, px, uniform_list,
+    AnyElement, Context, Div, FontWeight, IntoElement, KeyDownEvent, Stateful, Window, div, font,
+    prelude::*, px, uniform_list,
 };
 
 use super::{Dashboard, GAP};
@@ -17,6 +19,9 @@ const WIDE: f32 = 1200.;
 
 /// The size of the list's text.
 const TEXT: f32 = 12.5;
+
+/// The width of the search field, about 24 characters of the controls' text.
+const SEARCH: f32 = 160.;
 
 impl Dashboard {
     /// Lists the jobs again, as the picks ask.
@@ -46,6 +51,7 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let table = self.table(colors, window);
+        let controls = self.controls(colors, window, cx);
         let headings =
             table
                 .headings(self.picks.order, colors)
@@ -109,7 +115,8 @@ impl Dashboard {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.muted)
                             .child(self.listing.counts()),
-                    ),
+                    )
+                    .children(controls),
             )
             .child(
                 div()
@@ -132,6 +139,109 @@ impl Dashboard {
                     .text_size(px(TEXT))
                     .child(list),
             )
+    }
+
+    /// The search field, then chips that pick a phase, then one that keeps jobs with GPUs.
+    fn controls(&self, colors: &Colors, window: &Window, cx: &mut Context<Self>) -> [Div; 3] {
+        let group = || {
+            div()
+                .flex()
+                .gap(px(4.))
+                .ml(px(14.))
+                .font_family(colors.mono.clone())
+                .font_weight(FontWeight::MEDIUM)
+        };
+        let control = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .h(px(16.))
+                .px(px(6.))
+                .rounded(px(4.))
+                .map(|control| {
+                    if on {
+                        control.bg(colors.text).text_color(colors.base)
+                    } else {
+                        control.bg(colors.overlay).text_color(colors.text)
+                    }
+                })
+        };
+        let chip = |label: &'static str, on: bool| control(label, on).cursor_pointer().child(label);
+        let phase = |label: &'static str, which: Option<Phase>, cx: &mut Context<Self>| {
+            chip(label, self.picks.phase == which).on_click(cx.listener(move |this, _, _, cx| {
+                this.picks.phase = which;
+                this.relist();
+                cx.notify();
+            }))
+        };
+        let focused = self.search.is_focused(window);
+        let text = &self.picks.text;
+        let field: Stateful<Div> = control("search", false)
+            .w(px(SEARCH))
+            .px(px(8.))
+            .overflow_hidden()
+            .cursor_text()
+            .track_focus(&self.search)
+            .debug_selector(|| "search".to_owned())
+            .on_click(cx.listener(|this, _, window, cx| window.focus(&this.search, cx)))
+            .on_key_down(cx.listener(Self::type_in_search))
+            .map(|field| {
+                if text.is_empty() && !focused {
+                    field
+                        .text_color(colors.muted)
+                        .child("user, job, name, node…")
+                } else {
+                    field.child(text.clone())
+                }
+            })
+            .when(focused, |field| {
+                field.child(div().flex_none().w(px(1.)).h(px(12.)).bg(colors.text))
+            });
+        [
+            group().child(field),
+            group()
+                .child(phase("all", None, cx))
+                .child(phase("running", Some(Phase::Running), cx))
+                .child(phase("pending", Some(Phase::Pending), cx)),
+            group().child(
+                chip("gpu", self.picks.gpus).on_click(cx.listener(|this, _, _, cx| {
+                    this.picks.gpus = !this.picks.gpus;
+                    this.relist();
+                    cx.notify();
+                })),
+            ),
+        ]
+    }
+
+    /// Types `event`'s key into the search, which filters the list at once. Backspace takes off the
+    /// last character, and Escape clears the search and leaves it.
+    fn type_in_search(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.picks.text.clear();
+                window.blur(cx);
+            }
+            "backspace" => {
+                self.picks.text.pop();
+            }
+            _ => match &keystroke.key_char {
+                Some(typed) if !(modifiers.control || modifiers.alt || modifiers.platform) => {
+                    self.picks.text.push_str(typed);
+                }
+                _ => return,
+            },
+        }
+        self.relist();
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// The line at `index`. A row lights its jobs' cores while hovered, and a group's opens or

@@ -18,8 +18,9 @@ use glurmo_model::tiles::{Board, owner_at};
 use glurmo_model::tip::Tip;
 use glurmo_model::{Cluster, Delta, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
-    Context, DispatchPhase, IntoElement, MouseMoveEvent, Pixels, Point, ScrollHandle,
-    ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
+    App, Context, DispatchPhase, FocusHandle, IntoElement, MouseMoveEvent, Pixels, Point,
+    ScrollHandle, ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*,
+    px, rgb,
 };
 
 use crate::colors::Colors;
@@ -76,13 +77,15 @@ pub struct Dashboard {
     /// The tooltip of what the pointer is on in the tiles.
     tip: Option<Pointed>,
     picks: Picks,
+    /// The job list's search field.
+    search: FocusHandle,
     listing: Listing,
     list: UniformListScrollHandle,
 }
 
 impl Dashboard {
     /// A view with no cluster yet.
-    pub fn new() -> Self {
+    pub fn new(cx: &App) -> Self {
         Self {
             name: String::new(),
             cluster: Cluster::default(),
@@ -98,6 +101,7 @@ impl Dashboard {
             highlight: None,
             tip: None,
             picks: Picks::default(),
+            search: cx.focus_handle(),
             listing: Listing::default(),
             list: UniformListScrollHandle::new(),
         }
@@ -347,7 +351,7 @@ mod tests {
 
     /// The busy fixture in a 1600 by 1000 window.
     fn busy_window(cx: &mut TestAppContext) -> (gpui::Entity<Dashboard>, &mut VisualTestContext) {
-        let (view, cx) = cx.add_window_view(|_, _| fixtures::dashboard());
+        let (view, cx) = cx.add_window_view(|_, cx| fixtures::dashboard(cx));
         cx.simulate_resize(size(px(1600.), px(1000.)));
         cx.run_until_parked();
         (view, cx)
@@ -429,8 +433,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_in_the_search_narrows_the_list_and_escape_clears_it(cx: &mut TestAppContext) {
+        let (view, cx) = busy_window(cx);
+        let everyone = view.read_with(cx, |this, _| this.listing.lines.len());
+        let field = cx.debug_bounds("search").expect("a search field");
+        cx.simulate_click(field.center(), Modifiers::none());
+        cx.simulate_input("wren");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.picks.text, "wren");
+            assert_eq!(this.listing.lines.len(), 2, "wren has two jobs");
+        });
+        cx.simulate_keystrokes("backspace escape");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.picks.text, "");
+            assert_eq!(this.listing.lines.len(), everyone);
+        });
+        cx.simulate_input("x");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.picks.text, "", "escape left the field");
+        });
+    }
+
+    #[gpui::test]
     fn a_board_too_tall_for_its_panel_scrolls_and_one_that_fits_does_not(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| fixtures::dashboard());
+        let (view, cx) = cx.add_window_view(|_, cx| fixtures::dashboard(cx));
         let scrolls = |cx: &mut gpui::VisualTestContext, width: f32, height: f32| {
             cx.simulate_resize(size(px(width), px(height)));
             cx.run_until_parked();

@@ -65,7 +65,7 @@ fn run(http: Arc<dyn HttpClient>, server: String) {
                         .detach();
                     cx.spawn(async move |view, cx| keep_time(view, cx).await)
                         .detach();
-                    Dashboard::new()
+                    Dashboard::new(cx)
                 })
             })
             .expect("a window opens");
@@ -128,7 +128,7 @@ mod tests {
         cx.update(add_fonts);
         let window = cx
             .open_window(size(px(1600.), px(1000.)), |_, cx| {
-                cx.new(|_| fixtures::dashboard())
+                cx.new(|cx| fixtures::dashboard(cx))
             })
             .unwrap();
         cx.run_until_parked();

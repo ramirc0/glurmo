@@ -2,6 +2,7 @@
 
 use glurmo_model::Snapshot;
 use glurmo_model::theme::Theme;
+use gpui::App;
 
 use crate::dashboard::{Dashboard, News};
 
@@ -16,8 +17,8 @@ pub fn miami() -> Theme {
 }
 
 /// A view of the busy fixture in miami, following the stream.
-pub fn dashboard() -> Dashboard {
-    let mut view = Dashboard::new();
+pub fn dashboard(cx: &App) -> Dashboard {
+    let mut view = Dashboard::new(cx);
     view.take_theme(miami());
     view.take_news(vec![News::Snapshot(Box::new(busy()))]);
     view.connected();

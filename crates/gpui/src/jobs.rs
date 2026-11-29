@@ -84,9 +84,15 @@ const JOB: usize = 1;
 const GPUS: usize = 5;
 const WHERE: usize = 10;
 
-/// What the list shows: its order, and which groups are open.
+/// What the list shows: the jobs it lets through, their order, and which groups are open.
 #[derive(Debug, Default)]
 pub struct Picks {
+    /// Words that must each appear in a job, as [`Search::text`] reads them.
+    pub text: String,
+    /// Only this phase, or both.
+    pub phase: Option<Phase>,
+    /// Only jobs that hold or ask for GPUs.
+    pub gpus: bool,
     /// The order within each phase.
     pub order: Order,
     /// The groups that list their jobs.
@@ -150,7 +156,13 @@ impl Listing {
             Line::Row(Box::new(Row::of(cluster, group, kind, theme, coloring)))
         };
         let mut lines = Vec::new();
-        for group in job_groups(cluster, &Search::default(), picks.order) {
+        let search = Search {
+            text: &picks.text,
+            phase: picks.phase,
+            login: None,
+            gpus: picks.gpus,
+        };
+        for group in job_groups(cluster, &search, picks.order) {
             if group.attempts.len() == 1 {
                 lines.push(row(&group, Kind::Lone));
                 continue;
@@ -569,5 +581,32 @@ mod tests {
             closed.counts(),
             "an open group adds no tasks"
         );
+    }
+
+    #[test]
+    fn the_picks_narrow_the_list_and_its_counts() {
+        let all = listing(&Picks::default());
+        let pending = listing(&Picks {
+            phase: Some(Phase::Pending),
+            ..Picks::default()
+        });
+        assert!(
+            rows(&pending)
+                .iter()
+                .all(|row| row.key.phase == Phase::Pending)
+        );
+        assert_eq!(pending.tasks, [0, all.tasks[1]]);
+        let gpus = listing(&Picks {
+            gpus: true,
+            ..Picks::default()
+        });
+        assert!(!rows(&gpus).is_empty() && rows(&gpus).len() < rows(&all).len());
+        let wren = listing(&Picks {
+            text: "WREN long".to_owned(),
+            ..Picks::default()
+        });
+        let wren = rows(&wren);
+        assert_eq!(wren.len(), 1, "one of wren's two jobs is in long");
+        assert_eq!(wren[0].cells[USER], "wren");
     }
 }
