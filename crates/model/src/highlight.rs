@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 
 use crate::jobs::JobGroup;
-use crate::{AttemptKey, Cluster, GroupName, Login, Node, NodeName, Owner, PartitionName};
+use crate::summary::holdings;
+use crate::{
+    AttemptKey, Cluster, GroupName, Login, Node, NodeName, Occupancies, Owner, PartitionName,
+};
 
 /// What the tiles light up while everything else fades.
 ///
@@ -78,6 +81,36 @@ impl Highlight {
             Self::Partition(partition) => !node.partitions.contains(partition),
             Self::Node(name) => node.name != *name,
         }
+    }
+
+    /// The user after the one `current` lights, among those who hold cores or GPUs, most held first.
+    /// The first of them when `current` lights none of them, and `None` when no one holds any. A wall
+    /// display steps through users with it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::Cluster;
+    /// use glurmo_model::highlight::Highlight;
+    ///
+    /// let cluster = Cluster::default();
+    /// assert_eq!(Highlight::next_holder(&cluster, &cluster.occupancy(), None), None);
+    /// ```
+    pub fn next_holder(
+        cluster: &Cluster,
+        occupancy: &Occupancies,
+        current: Option<&Self>,
+    ) -> Option<Self> {
+        let holders: Vec<Self> = holdings(cluster, occupancy)
+            .users
+            .into_iter()
+            .filter(|(_, held)| held.cores + held.gpus > 0)
+            .map(|(login, _)| Self::User(login.clone()))
+            .collect();
+        let at = current
+            .and_then(|current| holders.iter().position(|held| held == current))
+            .map_or(0, |at| at + 1);
+        holders.get(at).or_else(|| holders.first()).cloned()
     }
 
     /// Whether the core or GPU that `owner` holds keeps its color. Highlights of nodes and partitions

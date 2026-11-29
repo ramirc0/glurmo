@@ -32,7 +32,6 @@ use std::time::Duration;
 use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::Path;
 use glurmo_model::library::after;
-use glurmo_model::summary::holdings;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -182,17 +181,9 @@ fn advance<T>(picked: RwSignal<String>, among: &BTreeMap<String, T>) {
 fn cycle_highlight(state: State) {
     let next = state.cluster.with_untracked(|cluster| {
         state.occupancy.with_untracked(|occupancy| {
-            let holders: Vec<_> = holdings(cluster, occupancy)
-                .users
-                .into_iter()
-                .filter(|(_, held)| held.cores + held.gpus > 0)
-                .map(|(login, _)| Highlight::User(login.clone()))
-                .collect();
-            let current = state.highlight.get_untracked();
-            let at = current
-                .and_then(|current| holders.iter().position(|held| *held == current))
-                .map_or(0, |at| at + 1);
-            holders.get(at).or_else(|| holders.first()).cloned()
+            state.highlight.with_untracked(|current| {
+                Highlight::next_holder(cluster, occupancy, current.as_ref())
+            })
         })
     });
     state.highlight.set(next);
