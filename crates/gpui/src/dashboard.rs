@@ -1,5 +1,7 @@
 //! The root view: the cluster as the server's stream last described it.
 
+mod header;
+
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -9,14 +11,13 @@ use glurmo_model::highlight::Highlight;
 use glurmo_model::jobs::Order;
 use glurmo_model::layout::Grouping;
 use glurmo_model::palette::{Coloring, Palette};
-use glurmo_model::summary::{self, Tally, node_groups};
+use glurmo_model::summary::node_groups;
 use glurmo_model::theme::Theme;
 #[cfg(test)]
 use glurmo_model::tiles::Spot;
 use glurmo_model::tiles::{Board, owner_at};
 use glurmo_model::tip::Tip;
-use glurmo_model::units::{percent, thousands};
-use glurmo_model::{Cluster, Delta, Occupancies, Owner, Snapshot};
+use glurmo_model::{Cluster, Delta, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
     Context, DispatchPhase, FontWeight, IntoElement, MouseMoveEvent, Pixels, Point, ScrollHandle,
     ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
@@ -35,8 +36,13 @@ pub enum Link {
     Connecting,
     /// Following the stream.
     Live,
-    /// The stream broke, for this reason, and reconnecting has not worked yet.
-    Lost(String),
+    /// The stream broke at `since`, last for `why`, and reconnecting has not worked yet.
+    Lost {
+        /// When it broke.
+        since: UnixTime,
+        /// Why the last try failed.
+        why: String,
+    },
 }
 
 /// An event off the stream that changes the cluster.
@@ -48,12 +54,17 @@ pub enum News {
     Delta(Delta),
 }
 
+/// The space around and between panels.
+const GAP: Pixels = px(8.);
+
 /// The whole window.
 pub struct Dashboard {
     name: String,
     cluster: Cluster,
     occupancy: Occupancies,
     link: Link,
+    /// The time the header shows.
+    now: UnixTime,
     theme: Option<Theme>,
     colors: Option<Colors>,
     coloring: Option<Coloring>,
@@ -79,6 +90,7 @@ impl Dashboard {
             cluster: Cluster::default(),
             occupancy: Occupancies::new(),
             link: Link::Connecting,
+            now: UnixTime::now(),
             theme: None,
             colors: None,
             coloring: None,
@@ -105,9 +117,18 @@ impl Dashboard {
         self.link = Link::Live;
     }
 
-    /// Marks the stream as broken, for `why`.
+    /// Marks the stream as broken, for `why`, since it first broke.
     pub fn lost(&mut self, why: String) {
-        self.link = Link::Lost(why);
+        let since = match self.link {
+            Link::Lost { since, .. } => since,
+            _ => self.now,
+        };
+        self.link = Link::Lost { since, why };
+    }
+
+    /// Shows the time as `now`.
+    pub fn tick(&mut self, now: UnixTime) {
+        self.now = now;
     }
 
     /// Applies what one read off the stream brought, then works out who holds which cores once.
@@ -350,7 +371,10 @@ impl Dashboard {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .bg(colors.base)
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .bg(colors.surface)
             .child(
                 div()
                     .flex()
@@ -363,71 +387,6 @@ impl Dashboard {
             )
             .child(list)
     }
-
-    /// What keeps the view from being current, if anything.
-    fn trouble(&self) -> Option<String> {
-        match (&self.link, &self.cluster.outage) {
-            (Link::Connecting, _) => Some("connecting".to_owned()),
-            (Link::Lost(why), _) => Some(format!("server unreachable: {why}")),
-            (Link::Live, Some(outage)) => Some(format!("no answer from Slurm: {}", outage.error)),
-            (Link::Live, None) => None,
-        }
-    }
-
-    /// The top line: the cluster, what jobs hold, the job counts and any trouble.
-    fn header(&self, colors: &Colors) -> impl IntoElement {
-        let cores = summary::cores(&self.cluster, &self.occupancy);
-        let gpus = summary::gpus(&self.cluster, &self.occupancy);
-        let stat = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .gap_1p5()
-                .child(div().text_color(colors.muted).child(label))
-                .child(div().font_family(colors.mono.clone()).child(value))
-        };
-        let held = |tally: Tally| {
-            format!(
-                "{}/{} {}%",
-                thousands(tally.held),
-                thousands(tally.total),
-                percent(tally.held, tally.total)
-            )
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_5()
-            .h(px(36.))
-            .px_3()
-            .bg(colors.surface)
-            .child(div().font_weight(FontWeight::BOLD).child(self.name.clone()))
-            .child(stat("cores", held(cores)))
-            .when(gpus.total > 0, |header| {
-                header.child(stat("gpus", held(gpus)))
-            })
-            .child(stat(
-                "running",
-                thousands(self.cluster.running.len() as u64),
-            ))
-            .child(stat(
-                "pending",
-                thousands(summary::pending_tasks(&self.cluster)),
-            ))
-            .child(div().flex_1().min_w_4())
-            .children(self.trouble().map(|trouble| {
-                div()
-                    .min_w_0()
-                    .px_2()
-                    .rounded_sm()
-                    .bg(colors.down)
-                    .text_color(colors.base)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(trouble.lines().next().unwrap_or_default().to_owned())
-            }))
-    }
 }
 
 impl Render for Dashboard {
@@ -439,13 +398,16 @@ impl Render for Dashboard {
         page.bg(colors.base)
             .text_color(colors.text)
             .font_family(colors.sans.clone())
-            .text_sm()
+            .text_size(px(13.))
+            .p(GAP)
+            .gap(GAP)
             .child(self.header(&colors))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .gap(GAP)
                     .child(self.tiles(cx))
                     .child(self.jobs(&colors, cx)),
             )

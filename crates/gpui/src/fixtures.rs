@@ -21,5 +21,6 @@ pub fn dashboard() -> Dashboard {
     view.take_theme(miami());
     view.take_news(vec![News::Snapshot(Box::new(busy()))]);
     view.connected();
+    view.tick(busy().cluster.at.expect("the fixture was sampled"));
     view
 }

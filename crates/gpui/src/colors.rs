@@ -14,10 +14,14 @@ pub struct Colors {
     pub overlay: Rgba,
     /// Faint text.
     pub muted: Rgba,
+    /// Secondary text.
+    pub subtle: Rgba,
     /// Text.
     pub text: Rgba,
     /// Trouble, and cores on nodes that are down.
     pub down: Rgba,
+    /// The users' palette, whose first two colors fill the header's bars.
+    pub users: Vec<Rgba>,
     /// The font for labels.
     pub sans: String,
     /// The font for numbers and tables.
@@ -32,8 +36,10 @@ impl Colors {
             surface: rgba(&theme.ui.surface),
             overlay: rgba(&theme.ui.overlay),
             muted: rgba(&theme.ui.muted),
+            subtle: rgba(&theme.ui.subtle),
             text: rgba(&theme.ui.text),
             down: rgba(&theme.state.down),
+            users: theme.users.iter().map(rgba).collect(),
             sans: theme.fonts.sans.clone(),
             mono: theme.fonts.mono.clone(),
         }

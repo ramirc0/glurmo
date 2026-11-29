@@ -13,8 +13,13 @@ mod tip;
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use glurmo_model::UnixTime;
+use gpui::{
+    App, AsyncApp, Bounds, TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, prelude::*,
+    px, size,
+};
 use http_client::HttpClient;
 
 use crate::dashboard::Dashboard;
@@ -56,12 +61,28 @@ fn run(http: Arc<dyn HttpClient>, server: String) {
                     .detach();
                     cx.spawn(async move |view, cx| feed::follow(http, server, view, cx).await)
                         .detach();
+                    cx.spawn(async move |view, cx| keep_time(view, cx).await)
+                        .detach();
                     Dashboard::new()
                 })
             })
             .expect("a window opens");
             cx.activate(true);
         });
+}
+
+/// Moves `view`'s clock on every second until the view goes away.
+async fn keep_time(view: WeakEntity<Dashboard>, cx: &mut AsyncApp) {
+    loop {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        let ticked = view.update(cx, |view, cx| {
+            view.tick(UnixTime::now());
+            cx.notify();
+        });
+        if ticked.is_err() {
+            return;
+        }
+    }
 }
 
 /// Adds the embedded faces to gpui's text system.
