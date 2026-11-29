@@ -17,19 +17,41 @@ impl Dashboard {
     pub(super) fn header(&self, colors: &Colors) -> impl IntoElement {
         let cores = summary::cores(&self.cluster, &self.occupancy);
         let gpus = summary::gpus(&self.cluster, &self.occupancy);
-        let when = if self.cluster.at.is_some() {
-            clock(self.now)
-        } else {
-            "waiting for the first sample".to_owned()
+        let playhead = self.replay.as_ref().map(|replay| replay.playhead);
+        let when = match playhead {
+            Some(playhead) => clock(playhead.time()),
+            None if self.cluster.at.is_some() => clock(self.now),
+            None => "waiting for the first sample".to_owned(),
         };
+        let badge = playhead.map(|playhead| {
+            let speed = playhead
+                .speed
+                .map_or_else(|| "PAUSED".to_owned(), |speed| format!("{speed}×"));
+            div()
+                .px(px(6.))
+                .rounded(px(4.))
+                .bg(colors.drain)
+                .text_color(colors.base)
+                .text_size(px(10.))
+                .font_weight(FontWeight::BOLD)
+                .debug_selector(|| "replay".to_owned())
+                .child(format!("REPLAY · {speed}"))
+        });
         let brand = div()
             .flex()
             .flex_col()
             .child(
                 div()
-                    .text_size(px(19.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.name.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(self.name.clone()),
+                    )
+                    .children(badge),
             )
             .child(
                 div()

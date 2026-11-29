@@ -37,8 +37,14 @@ const FONTS: [&[u8]; 7] = [
     include_bytes!("../fonts/commit-mono-400-italic.otf"),
 ];
 
-/// Loads the fonts, opens the window and starts following `server`, as `me` if named.
-fn run(http: Arc<dyn HttpClient>, server: String, me: Option<Login>) {
+/// Loads the fonts, opens the window and starts following what `asked` names.
+fn run(http: Arc<dyn HttpClient>, asked: Run) {
+    let Run {
+        server,
+        me,
+        at,
+        speed,
+    } = asked;
     gpui_platform::application()
         .with_http_client(http)
         .run(move |cx: &mut App| {
@@ -61,18 +67,22 @@ fn run(http: Arc<dyn HttpClient>, server: String, me: Option<Login>) {
                         async move |view, cx| feed::load_theme(http, server, view, cx).await
                     })
                     .detach();
+                    cx.spawn(async move |view, cx| feed::watch_usage(view, cx).await)
+                        .detach();
                     cx.spawn({
-                        let (http, server) = (http.clone(), server.clone());
-                        async move |view, cx| feed::watch_usage(http, server, view, cx).await
+                        let server = server.clone();
+                        async move |view, cx| feed::follow(http, server, view, cx).await
                     })
                     .detach();
-                    cx.spawn(async move |view, cx| feed::follow(http, server, view, cx).await)
-                        .detach();
                     cx.spawn(async move |view, cx| keep_time(view, cx).await)
                         .detach();
-                    let mut view = Dashboard::new(cx);
-                    if let Some(me) = me {
+                    let mut view = Dashboard::new(server.clone(), cx);
+                    if let Some(me) = me.clone() {
                         view.name_me(me);
+                    }
+                    if let Some(at) = at {
+                        view.seek(at, cx);
+                        view.play(speed, cx);
                     }
                     view
                 })
@@ -105,39 +115,72 @@ fn add_fonts(cx: &mut App) {
 }
 
 /// How to run the view, as `--help` prints it.
-const USAGE: &str = "usage: glurmo-gpui [--me LOGIN] [SERVER]
+const USAGE: &str = "usage: glurmo-gpui [--me LOGIN] [--at TIME [--speed SPEED]] [SERVER]
 
 Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a window.
 
-  --me LOGIN  names you, which adds a chip for your jobs to the job list
-  -h, --help  prints this";
+  --me LOGIN     names you, which adds a chip for your jobs to the job list
+  --at TIME      replays the cluster from TIME: seconds since 1970, 2026-11-14T22:50:00Z,
+                 or 2026-11-14 17:50 in this system's time zone
+  --speed SPEED  plays the replay at SPEED seconds of history per second, else paused
+  -h, --help     prints this
+
+While a replay runs, Escape goes back to live, 0 pauses, and 1 to 5 pick 1, 10, 60, 600
+or 3600 seconds of history per second.";
 
 /// What the command line asks for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum Asked {
-    /// Follow `server`, as `me` if named.
-    Run { server: String, me: Option<Login> },
+    /// Open the window.
+    Run(Run),
     /// Print how to run the view.
     Help,
 }
 
+/// What to show in the window.
+#[derive(Debug, PartialEq)]
+struct Run {
+    /// The server to follow.
+    server: String,
+    /// The user's login, if named.
+    me: Option<Login>,
+    /// A moment to replay from, in seconds since the epoch.
+    at: Option<f64>,
+    /// How fast to replay it, or paused.
+    speed: Option<u32>,
+}
+
 /// What `arguments` ask for, or why they make no sense.
 fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
-    let (mut server, mut me) = (None, None);
+    let (mut server, mut me, mut at, mut speed) = (None, None, None, None);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-h" | "--help" => return Ok(Asked::Help),
             "--me" => me = Some(Login(arguments.next().ok_or("--me needs a login")?)),
+            "--at" => {
+                let time = arguments.next().ok_or("--at needs a time")?;
+                at = Some(clock::read(&time).ok_or(format!("no time {time:?}"))?);
+            }
+            "--speed" => {
+                let given = arguments.next().ok_or("--speed needs a speed")?;
+                let read = given.parse().ok().filter(|speed| *speed > 0);
+                speed = Some(read.ok_or(format!("no speed {given:?}"))?);
+            }
             option if option.starts_with('-') => return Err(format!("no option {option}")),
             _ if server.is_some() => return Err(format!("a second server, {argument}")),
             _ => server = Some(argument),
         }
     }
+    if speed.is_some() && at.is_none() {
+        return Err("--speed needs --at".to_owned());
+    }
     let server = server.unwrap_or_else(|| "http://127.0.0.1:8765".to_owned());
-    Ok(Asked::Run {
+    Ok(Asked::Run(Run {
         server: server.trim_end_matches('/').to_owned(),
         me,
-    })
+        at,
+        speed,
+    }))
 }
 
 #[expect(
@@ -146,8 +189,8 @@ fn read(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
 )]
 fn main() {
     env_logger::init();
-    let (server, me) = match read(std::env::args().skip(1)) {
-        Ok(Asked::Run { server, me }) => (server, me),
+    let asked = match read(std::env::args().skip(1)) {
+        Ok(Asked::Run(asked)) => asked,
         Ok(Asked::Help) => {
             println!("{USAGE}");
             return;
@@ -159,12 +202,15 @@ fn main() {
     };
     let http =
         reqwest_client::ReqwestClient::user_agent("glurmo-gpui").expect("an HTTP client builds");
-    run(Arc::new(http), server, me);
+    run(Arc::new(http), asked);
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{HeadlessAppContext, Modifiers, MouseMoveEvent, PlatformInput};
+    use gpui::{
+        HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+        PlatformInput,
+    };
 
     use super::*;
 
@@ -172,10 +218,12 @@ mod tests {
     fn the_command_line_names_a_server_and_maybe_a_user() {
         let read = |line: &str| read(line.split_whitespace().map(str::to_owned));
         let run = |server: &str, me: Option<&str>| {
-            Ok(Asked::Run {
+            Ok(Asked::Run(Run {
                 server: server.to_owned(),
                 me: me.map(|login| Login(login.to_owned())),
-            })
+                at: None,
+                speed: None,
+            }))
         };
         assert_eq!(read(""), run("http://127.0.0.1:8765", None));
         assert_eq!(
@@ -189,12 +237,28 @@ mod tests {
     }
 
     #[test]
+    fn the_command_line_asks_for_a_replay() {
+        let asked = read(
+            ["--at", "1794696400", "--speed", "60"]
+                .map(str::to_owned)
+                .into_iter(),
+        );
+        let Ok(Asked::Run(run)) = asked else {
+            panic!("a run");
+        };
+        assert_eq!((run.at, run.speed), (Some(1_794_696_400.0), Some(60)));
+    }
+
+    #[test]
     fn the_command_line_asks_for_help_or_fails_on_what_it_cannot_read() {
         let read = |line: &str| read(line.split_whitespace().map(str::to_owned));
         assert_eq!(read("--help"), Ok(Asked::Help));
         assert_eq!(read("http://z:9 -h"), Ok(Asked::Help));
         assert_eq!(read("--me"), Err("--me needs a login".to_owned()));
-        assert_eq!(read("--speed 3"), Err("no option --speed".to_owned()));
+        assert_eq!(read("--sped 3"), Err("no option --sped".to_owned()));
+        assert_eq!(read("--at 100 --speed 0"), Err("no speed \"0\"".to_owned()));
+        assert_eq!(read("--speed 60"), Err("--speed needs --at".to_owned()));
+        assert_eq!(read("--at soon"), Err("no time \"soon\"".to_owned()));
         assert_eq!(
             read("http://a http://b"),
             Err("a second server, http://b".to_owned())
@@ -202,8 +266,9 @@ mod tests {
     }
 
     /// Renders the window offscreen and saves it as `target/shot.png`, then with the pointer on a
-    /// held core as `target/shot-hover.png`, then on the history chart as `target/shot-chart.png`. Run it on a software Vulkan driver, so it claims no GPU:
-    /// `just gpui-shot`.
+    /// held core as `target/shot-hover.png`, then on the history chart as `target/shot-chart.png`,
+    /// then a second into a replay at 60× from a click there as `target/shot-replay.png`. Run it on
+    /// a software Vulkan driver, so it claims no GPU: `just gpui-shot`.
     #[test]
     #[ignore = "needs a Vulkan driver"]
     fn the_window_renders_offscreen() {
@@ -260,6 +325,42 @@ mod tests {
             .save(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/target/shot-chart.png"
+            ))
+            .unwrap();
+        cx.update(fixtures::serve_the_past);
+        let click = [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: gpui::point(px(1480.), px(900.)),
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: gpui::point(px(1480.), px(900.)),
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        ];
+        for input in click {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(input, cx)
+            })
+            .unwrap();
+        }
+        cx.run_until_parked();
+        cx.update(|cx| window.update(cx, |view, _, cx| view.play(Some(60), cx)))
+            .unwrap();
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(16));
+            cx.run_until_parked();
+        }
+        cx.capture_screenshot(window.into())
+            .unwrap()
+            .save(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/target/shot-replay.png"
             ))
             .unwrap();
         let background = *shot.get_pixel(10, 10);

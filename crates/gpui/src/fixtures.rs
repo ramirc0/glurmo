@@ -1,9 +1,11 @@
-//! The busy replay's last state, a day of its usage, and the miami theme, as the server sends them.
+//! The busy replay's last state, a day of its usage, and the miami theme, as the server sends them,
+//! and a server that answers with them.
 
 use glurmo_model::theme::Theme;
 use glurmo_model::usage::{Step, Usage};
-use glurmo_model::{Snapshot, UnixTime};
+use glurmo_model::{AttemptKey, Delta, Event, Snapshot, UnixTime};
 use gpui::App;
+use http_client::{AsyncBody, FakeHttpClient, Response};
 use serde::Deserialize;
 
 use crate::dashboard::{Dashboard, News};
@@ -19,16 +21,21 @@ pub fn miami() -> Theme {
 }
 
 /// A day of the busy replay's usage by login, as `/api/usage` sent it, with the stretch asked for.
+#[derive(Deserialize)]
+struct Asked {
+    from: i64,
+    to: i64,
+    step_s: i64,
+    steps: Vec<Step>,
+}
+
+fn asked() -> Asked {
+    serde_json::from_str(include_str!("../tests/fixtures/busy-usage.json")).unwrap()
+}
+
+/// A day of the busy replay's usage by login.
 pub fn usage() -> Usage {
-    #[derive(Deserialize)]
-    struct Asked {
-        from: i64,
-        to: i64,
-        step_s: i64,
-        steps: Vec<Step>,
-    }
-    let asked: Asked =
-        serde_json::from_str(include_str!("../tests/fixtures/busy-usage.json")).unwrap();
+    let asked = asked();
     Usage {
         from: UnixTime(asked.from),
         to: UnixTime(asked.to),
@@ -39,11 +46,50 @@ pub fn usage() -> Usage {
 
 /// A view of the busy fixture in miami, following the stream, with a day of usage.
 pub fn dashboard(cx: &App) -> Dashboard {
-    let mut view = Dashboard::new(cx);
+    let mut view = Dashboard::new(String::new(), cx);
     view.take_theme(miami());
     view.take_news(vec![News::Snapshot(Box::new(busy()))]);
     view.take_usage(Ok(usage()));
     view.connected();
     view.tick(busy().cluster.at.expect("the fixture was sampled"));
     view
+}
+
+/// The running attempt with the lowest key in the busy fixture, which the past server ends.
+pub fn ending() -> AttemptKey {
+    let cluster = busy().cluster;
+    *cluster.running.keys().next().expect("a running job")
+}
+
+/// Answers the view's reads as a server with history would: the busy snapshot at any past moment,
+/// [`ending`] ending 30 s into each window of changes, and the busy day's usage for any stretch.
+pub fn serve_the_past(cx: &mut App) {
+    let http = FakeHttpClient::create(|request| async move {
+        let uri = request.uri();
+        let query = |name: &str| {
+            let pair = uri
+                .query()?
+                .split('&')
+                .find(|pair| pair.starts_with(name))?;
+            pair.split_once('=')?.1.parse::<i64>().ok()
+        };
+        let body = match uri.path() {
+            "/api/past" => include_str!("../tests/fixtures/busy-snapshot.json").to_owned(),
+            "/api/past/events" => {
+                let at = UnixTime(query("from").expect("a window") + 30);
+                let events = vec![Event::Ended {
+                    key: ending(),
+                    at,
+                    state: None,
+                }];
+                serde_json::to_string(&[Delta { seq: 1, at, events }])?
+            }
+            "/api/usage" => serde_json::to_string(&asked().steps)?,
+            path => panic!("no route {path}"),
+        };
+        Ok(Response::builder()
+            .status(200)
+            .body(AsyncBody::from(body))?)
+    });
+    cx.set_http_client(http);
 }

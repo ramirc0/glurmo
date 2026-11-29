@@ -10,11 +10,11 @@ use futures::future::{Either, select};
 use glurmo_model::UnixTime;
 use glurmo_model::sse::SseReader;
 use glurmo_model::theme::{DEFAULT_THEME, Theme};
-use glurmo_model::usage::{Step, Usage, step_for};
+use glurmo_model::usage::{Step, Usage};
 use gpui::{AsyncApp, WeakEntity};
 use http_client::{AsyncBody, HttpClient, Request};
 
-use crate::dashboard::{Dashboard, News, SPAN_S};
+use crate::dashboard::{Dashboard, News};
 
 /// How long to wait before reconnecting, as the server's `retry` field also says.
 const RETRY: Duration = Duration::from_secs(5);
@@ -134,41 +134,43 @@ pub async fn load_theme(
     }
 }
 
-/// Reads the last day of usage by login from the server at `base` into `view`, now and every minute,
-/// until the view goes away.
-pub async fn watch_usage(
-    http: Arc<dyn HttpClient>,
-    base: String,
-    view: WeakEntity<Dashboard>,
-    cx: &mut AsyncApp,
-) {
-    let step_s = step_for(SPAN_S);
+/// Has `view` read usage now and every minute, until the view goes away.
+pub async fn watch_usage(view: WeakEntity<Dashboard>, cx: &mut AsyncApp) {
     loop {
-        let to = UnixTime::now().0;
-        let from = to - SPAN_S;
-        let url = format!("{base}/api/usage?from={from}&to={to}&step={step_s}&by=login");
-        let usage = read_json::<Vec<Step>>(&*http, &url)
-            .await
-            .map(|steps| Usage {
-                from: UnixTime(from),
-                to: UnixTime(to),
-                step_s,
-                steps,
-            })
-            .map_err(|error| format!("{error:#}"));
-        let taken = view.update(cx, |view, cx| {
-            view.take_usage(usage);
-            cx.notify();
-        });
-        if taken.is_err() {
+        if view
+            .update(cx, |view, cx| view.read_usage(Duration::ZERO, cx))
+            .is_err()
+        {
             return;
         }
         cx.background_executor().timer(USAGE_EVERY).await;
     }
 }
 
+/// Usage by login from the server at `base` for a chart `span_s` long that ends at `end`, or now, with
+/// a span either side, or why it could not be read.
+pub async fn usage(
+    http: &dyn HttpClient,
+    base: &str,
+    span_s: i64,
+    end: Option<UnixTime>,
+) -> Result<Usage, String> {
+    let usage = Usage::around(span_s, end, UnixTime::now());
+    let url = format!(
+        "{base}/api/usage?from={}&to={}&step={}&by=login",
+        usage.from.0, usage.to.0, usage.step_s
+    );
+    read_json::<Vec<Step>>(http, &url)
+        .await
+        .map(|steps| Usage { steps, ..usage })
+        .map_err(|error| format!("{error:#}"))
+}
+
 /// Reads `url` as JSON.
-async fn read_json<T: serde::de::DeserializeOwned>(http: &dyn HttpClient, url: &str) -> Result<T> {
+pub async fn read_json<T: serde::de::DeserializeOwned>(
+    http: &dyn HttpClient,
+    url: &str,
+) -> Result<T> {
     let mut response = http.get(url, AsyncBody::empty(), true).await?;
     ensure!(
         response.status().is_success(),

@@ -1,30 +1,66 @@
-//! The history panel: cores in use over the last day, stacked by user, with the queue's depth and a
-//! time axis below. A line marks the moment under the pointer.
+//! The history panel: cores in use, stacked by user, with the queue's depth and a time axis below. It
+//! doubles as a timeline: the wheel pans it, shift or ctrl with the wheel zooms it, a drag selects a
+//! stretch to zoom to, and a click replays the cluster from that moment. A line marks the moment under
+//! the pointer, and another the moment a replay has reached.
 
-use glurmo_model::chart::{AXIS, Chart, FLIP, LABELS, QUEUE, Stretch};
+use std::time::Duration;
+
+use glurmo_model::chart::{AXIS, COLUMN, Chart, DAY_S, FLIP, LABELS, QUEUE, Stretch, Timeline};
 use glurmo_model::layout::StackBy;
+use glurmo_model::replay::{NEAR_NOW_S, SPEEDS};
 use glurmo_model::tiles::Rect;
-use glurmo_model::units::thousands;
+use glurmo_model::units::{horizon, thousands};
 use glurmo_model::{Login, UnixTime};
 use gpui::{
-    Context, DispatchPhase, FontWeight, IntoElement, MouseMoveEvent, Pixels, Rgba, ShapedLine,
-    SharedString, Size, TextRun, Window, canvas, div, font, prelude::*, px, rgb,
+    Context, DispatchPhase, Div, FontWeight, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollEvent, ShapedLine, SharedString, Size,
+    TextRun, Window, canvas, div, font, prelude::*, px, rgb,
 };
 
-use super::Dashboard;
-use crate::clock::{local, offset_s};
-use crate::colors::{Colors, painted, rgba};
-use crate::scene::Scene;
+use super::{Dashboard, chip};
+use crate::clock::{clock, local, offset_s};
+use crate::colors::{Colors, painted};
+use crate::feed;
+use crate::scene::{Scene, length};
 
-/// How far back the chart looks, as the jobs layout's `History(span: Hours(24))` asks.
-pub const SPAN_S: i64 = 86_400;
+/// How far back the chart looks unless the timeline picks a span, as the jobs layout's
+/// `History(span: Hours(24))` asks.
+pub const SPAN_S: i64 = DAY_S;
 
 /// The panel's height: twelve 20 px lines and its padding, as the web view sizes `Length(12)`.
 const HEIGHT: f32 = 12. * 20. + 2. * 6.;
 
+/// How long the timeline must rest before usage is read for it.
+const SETTLE: Duration = Duration::from_millis(150);
+
+/// How far the pointer moves before a press is a drag rather than a click.
+const DRAG_PX: f32 = 4.;
+
+/// How far a line of wheel scrolls.
+const WHEEL_LINE: Pixels = px(20.);
+
+/// A press on the chart, while the button is down.
+pub struct Drag {
+    /// Where it started across the chart, held to the graph.
+    x: Pixels,
+    /// The moment there.
+    at: UnixTime,
+    /// Where the pointer is now across the chart, held to the graph.
+    to: Pixels,
+    /// Whether it went far enough to select rather than click.
+    moved: bool,
+}
+
+/// Where the pointer is on the chart, from its left edge, and the chart's width.
+#[derive(Clone, Copy)]
+struct Spot {
+    x: Pixels,
+    width: Pixels,
+}
+
 impl Dashboard {
-    /// The history panel. Moving the pointer over the chart marks the moment under it.
-    pub(super) fn history(colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The history panel, with the chart's description and controls over it.
+    pub(super) fn history(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let chart = canvas(
             {
@@ -33,19 +69,45 @@ impl Dashboard {
             },
             move |bounds, scene: Scene, window, cx| {
                 scene.paint(bounds.origin, window, cx);
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Bubble {
-                        return;
-                    }
-                    let x = bounds
-                        .contains(&event.position)
-                        .then(|| event.position.x - bounds.origin.x);
-                    view.update(cx, |this, cx| {
-                        if this.history_pointer != x {
-                            this.history_pointer = x;
-                            cx.notify();
+                let spot = move |position: gpui::Point<Pixels>| Spot {
+                    x: position.x - bounds.origin.x,
+                    width: bounds.size.width,
+                };
+                let on = {
+                    let view = view.clone();
+                    move |event: &MouseMoveEvent, phase, _: &mut Window, cx: &mut gpui::App| {
+                        if phase == DispatchPhase::Bubble {
+                            let inside = bounds.contains(&event.position);
+                            view.update(cx, |this, cx| {
+                                this.point_chart(spot(event.position), inside, cx);
+                            });
                         }
-                    });
+                    }
+                };
+                window.on_mouse_event(on);
+                let pressed = view.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.button == MouseButton::Left
+                        && bounds.contains(&event.position)
+                    {
+                        pressed.update(cx, |this, _| this.press_chart(spot(event.position)));
+                    }
+                });
+                let released = view.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        released.update(cx, |this, cx| {
+                            this.release_chart(spot(event.position), cx);
+                        });
+                    }
+                });
+                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && bounds.contains(&event.position) {
+                        view.update(cx, |this, cx| {
+                            this.wheel_chart(spot(event.position), event, cx);
+                        });
+                    }
                 });
             },
         )
@@ -64,6 +126,7 @@ impl Dashboard {
                 div()
                     .flex()
                     .flex_none()
+                    .items_center()
                     .mb(px(4.))
                     .text_size(px(11.))
                     .child(
@@ -78,8 +141,9 @@ impl Dashboard {
                             .font_family(colors.mono.clone())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.muted)
-                            .child("stacked by user · queue in tasks"),
-                    ),
+                            .child(self.describe()),
+                    )
+                    .child(self.chart_controls(colors, cx)),
             )
             .child(
                 div()
@@ -90,8 +154,199 @@ impl Dashboard {
             )
     }
 
-    /// The chart on a canvas of `size`, with the line under the pointer, or a note of why there is
-    /// none.
+    /// What the chart shows: its span, and its end when it does not follow now.
+    fn describe(&self) -> String {
+        let span = horizon(self.timeline.span_s.unwrap_or(SPAN_S));
+        let to = self
+            .timeline
+            .end
+            .map_or_else(String::new, |end| format!(" · to {}", clock(end)));
+        format!("stacked by user · queue in tasks · {span}{to}")
+    }
+
+    /// A chip back to now once the timeline is panned away, then pause, the speeds and back to live
+    /// while a replay runs.
+    fn chart_controls(&self, colors: &Colors, cx: &mut Context<Self>) -> Div {
+        let group = div()
+            .flex()
+            .gap(px(4.))
+            .ml(px(14.))
+            .font_family(colors.mono.clone())
+            .font_weight(FontWeight::MEDIUM);
+        let now = self.timeline.end.is_some().then(|| {
+            chip("now", false, colors).on_click(cx.listener(|this, _, _, cx| {
+                let timeline = Timeline {
+                    end: None,
+                    ..this.timeline
+                };
+                this.move_timeline(timeline, cx);
+            }))
+        });
+        let Some(speed) = self.replay.as_ref().map(|replay| replay.playhead.speed) else {
+            return group.children(now);
+        };
+        let speeds = SPEEDS.into_iter().map(|choice| {
+            chip(format!("{choice}×"), speed == Some(choice), colors)
+                .on_click(cx.listener(move |this, _, _, cx| this.play(Some(choice), cx)))
+        });
+        group
+            .children(now)
+            .child(
+                chip("pause", speed.is_none(), colors)
+                    .ml(px(10.))
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, cx))),
+            )
+            .children(speeds)
+            .child(
+                chip("live", false, colors).on_click(cx.listener(|this, _, _, cx| this.live(cx))),
+            )
+    }
+
+    /// Reads usage for the stretch the chart shows after `settle`, in place of any read waiting or on
+    /// its way.
+    pub fn read_usage(&mut self, settle: Duration, cx: &mut Context<Self>) {
+        let http = cx.http_client();
+        let server = self.server.clone();
+        let (span_s, end) = (self.timeline.span_s.unwrap_or(SPAN_S), self.timeline.end);
+        self.usage_read = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(settle).await;
+            let usage = feed::usage(&*http, &server, span_s, end).await;
+            let _ = view.update(cx, |view, cx| {
+                view.take_usage(usage);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Shows `timeline` on the chart, and reads usage for it once it rests.
+    fn move_timeline(&mut self, timeline: Timeline, cx: &mut Context<Self>) {
+        if self.timeline == timeline {
+            return;
+        }
+        self.timeline = timeline;
+        self.refresh();
+        self.read_usage(SETTLE, cx);
+        cx.notify();
+    }
+
+    /// The stretch the chart shows, once usage has been read.
+    fn shown(&self) -> Option<Stretch> {
+        let usage = self.usage.as_ref().ok()?;
+        Some(self.timeline.stretch(SPAN_S, usage))
+    }
+
+    /// The moment at `spot`, held to the graph, and how many seconds before the chart's end it is.
+    /// `None` until usage is read, or when the chart is too narrow for a graph.
+    fn moment_at(&self, spot: Spot) -> Option<(f64, f64)> {
+        let shown = self.shown()?;
+        let (x, width) = (
+            f64::from(f32::from(spot.x)),
+            f64::from(f32::from(spot.width)),
+        );
+        let graph_w = width - LABELS;
+        if graph_w < COLUMN {
+            return None;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
+        let (per_px, end) = (
+            shown.span_s as f64 / graph_w,
+            (shown.from + shown.span_s) as f64,
+        );
+        let before_end_s = (width - x.clamp(LABELS, width)) * per_px;
+        Some((end - before_end_s, before_end_s))
+    }
+
+    /// Marks the moment under the pointer at `spot`, when it is `inside` the chart, and stretches a
+    /// press into a selection once it moves far enough.
+    fn point_chart(&mut self, spot: Spot, inside: bool, cx: &mut Context<Self>) {
+        let x = inside.then_some(spot.x);
+        let mut changed = self.history_pointer != x;
+        self.history_pointer = x;
+        if let Some(drag) = &mut self.drag {
+            drag.to = spot.x.clamp(length(LABELS), spot.width);
+            drag.moved |= (drag.to - drag.x).abs() > px(DRAG_PX);
+            changed |= drag.moved;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Starts a press at `spot`.
+    fn press_chart(&mut self, spot: Spot) {
+        let Some((at, _)) = self.moment_at(spot) else {
+            return;
+        };
+        let x = spot.x.max(length(LABELS));
+        self.drag = Some(Drag {
+            x,
+            at: seconds(at),
+            to: x,
+            moved: false,
+        });
+    }
+
+    /// Ends a press at `spot`: a drag zooms to the stretch it selected, and a click on the graph replays
+    /// from the moment under it, or goes back to live near now.
+    fn release_chart(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        cx.notify();
+        let Some((at, _)) = self.moment_at(spot) else {
+            return;
+        };
+        if drag.moved {
+            let timeline = Timeline::spanning(drag.at, seconds(at), UnixTime::now());
+            self.move_timeline(timeline, cx);
+            return;
+        }
+        if spot.x < length(LABELS) || spot.x > spot.width {
+            return;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
+        let now = UnixTime::now().0 as f64;
+        if at >= now - NEAR_NOW_S {
+            self.live(cx);
+        } else {
+            self.seek(at, cx);
+        }
+    }
+
+    /// Pans the timeline by `event`'s wheel, or zooms it around the moment at `spot` with shift or
+    /// ctrl held.
+    fn wheel_chart(&mut self, spot: Spot, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some((_, before_end_s)) = self.moment_at(spot) else {
+            return;
+        };
+        let Some(shown) = self.shown() else {
+            return;
+        };
+        // gpui counts a wheel turned down as negative, where browsers and the timeline count it as
+        // positive.
+        let delta = -event.delta.pixel_delta(WHEEL_LINE);
+        let (x, y) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
+        let now = UnixTime::now();
+        let modifiers = event.modifiers;
+        let timeline = if modifiers.shift || modifiers.control {
+            let wheel = if y == 0.0 { x } else { y };
+            self.timeline.zoomed(SPAN_S, wheel, before_end_s, now)
+        } else {
+            let wheel = if x.abs() > y.abs() { x } else { y };
+            let graph_w = f64::from(f32::from(spot.width)) - LABELS;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_precision_loss,
+                reason = "seconds fit in an f64 and back"
+            )]
+            let by_s = (wheel * shown.span_s as f64 / graph_w) as i64;
+            self.timeline.panned(by_s, now)
+        };
+        self.move_timeline(timeline, cx);
+    }
+
+    /// The chart on a canvas of `size`, with the line under the pointer, the playhead, and a drag's
+    /// selection, or a note of why there is none.
     fn chart(&self, size: Size<Pixels>, window: &Window) -> Scene {
         let mut scene = Scene::default();
         let (Some(theme), Some(colors), Some(coloring)) =
@@ -131,10 +386,7 @@ impl Dashboard {
             f64::from(f32::from(size.width)),
             f64::from(f32::from(size.height)),
         );
-        let stretch = Stretch {
-            from: usage.to.0 - SPAN_S,
-            span_s: SPAN_S,
-        };
+        let stretch = self.timeline.stretch(SPAN_S, usage);
         let Some(chart) = Chart::lay_out(
             usage,
             &self.cluster,
@@ -157,9 +409,8 @@ impl Dashboard {
             };
             scene.fill(band.rect, 0., color);
         }
-        let drain = rgba(&theme.state.drain);
         for rect in &chart.queue {
-            scene.fill(*rect, 0., drain);
+            scene.fill(*rect, 0., colors.drain);
         }
         labels(
             &mut scene,
@@ -168,15 +419,35 @@ impl Dashboard {
             height,
             |content| text(content, colors.muted),
         );
+        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.moved) {
+            selection(&mut scene, drag, height);
+        }
+        if let Some(replay) = &self.replay {
+            playhead(&mut scene, &chart, stretch, replay.playhead.at, colors.text);
+        }
         if let Some(x) = self.history_pointer {
             let x = f64::from(f32::from(x));
             if let Some(at) = chart.moment(x) {
-                let time = text(local(at, "%H:%M:%S"), rgb(0));
+                let format = if stretch.span_s > DAY_S {
+                    "%a %-d %b %H:%M:%S"
+                } else {
+                    "%H:%M:%S"
+                };
+                let time = text(local(at, format), rgb(0));
                 cursor(&mut scene, time, x, height, width - x < FLIP);
             }
         }
         scene
     }
+}
+
+/// `at`, in seconds since the epoch, to the second.
+fn seconds(at: f64) -> UnixTime {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "seconds since 1970 fit in an i64"
+    )]
+    UnixTime(at.floor() as i64)
 }
 
 /// The scale and the time axis of `chart` on a canvas `height` tall, its times in the system's time
@@ -202,6 +473,53 @@ fn labels(
         if tick.x + f64::from(f32::from(line.width)) <= chart.right() {
             scene.put(line, tick.x, height - 4.0);
         }
+    }
+}
+
+/// A line at `at`, in seconds since the epoch, down to the axis of `chart`, which shows `stretch`, when
+/// it falls on the graph.
+fn playhead(scene: &mut Scene, chart: &Chart, stretch: Stretch, at: f64, color: Rgba) {
+    #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
+    let share = (at - stretch.from as f64) / stretch.span_s as f64;
+    if (0.0..=1.0).contains(&share) {
+        let x = LABELS + share * (chart.right() - LABELS);
+        let line = Rect {
+            x: x - 1.0,
+            y: 0.0,
+            w: 2.0,
+            h: chart.graph_h + QUEUE,
+        };
+        scene.fill(line, 0., color);
+    }
+}
+
+/// The stretch `drag` selected, down to the axis on a canvas `height` tall, shaded between two edges.
+fn selection(scene: &mut Scene, drag: &Drag, height: f64) {
+    let (a, b) = (f64::from(f32::from(drag.x)), f64::from(f32::from(drag.to)));
+    let (left, right) = (a.min(b), a.max(b));
+    let h = height - AXIS;
+    let white = |alpha| Rgba {
+        a: alpha,
+        ..rgb(0xff_ff_ff)
+    };
+    let shade = Rect {
+        x: left,
+        y: 0.0,
+        w: right - left,
+        h,
+    };
+    scene.fill(shade, 0., white(0.12));
+    for x in [left, right - 1.0] {
+        scene.fill(
+            Rect {
+                x,
+                y: 0.0,
+                w: 1.0,
+                h,
+            },
+            0.,
+            white(0.6),
+        );
     }
 }
 
@@ -258,10 +576,7 @@ mod tests {
     #[test]
     fn the_busy_day_stacks_every_user_who_held_cores() {
         let (usage, cluster) = (fixtures::usage(), fixtures::busy().cluster);
-        let stretch = Stretch {
-            from: usage.to.0 - SPAN_S,
-            span_s: SPAN_S,
-        };
+        let stretch = Timeline::default().stretch(SPAN_S, &usage);
         let chart =
             Chart::lay_out(&usage, &cluster, StackBy::default(), stretch, 1576.0, 216.0).unwrap();
         let mut logins: Vec<_> = chart.bands.iter().map(|band| band.login).collect();
@@ -273,6 +588,96 @@ mod tests {
             "newt only waits"
         );
         assert_ne!(chart.queue, []);
+    }
+
+    /// The busy fixture in a 1600 by 1000 window, with the chart's bounds.
+    fn chart_window(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::Entity<Dashboard>,
+        &mut gpui::VisualTestContext,
+        gpui::Bounds<Pixels>,
+    ) {
+        cx.update(fixtures::serve_the_past);
+        let (view, cx) = cx.add_window_view(|_, cx| fixtures::dashboard(cx));
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let chart = cx.debug_bounds("history").expect("a history chart");
+        (view, cx, chart)
+    }
+
+    fn wheel(at: gpui::Point<Pixels>, lines: f32, modifiers: Modifiers) -> ScrollEvent {
+        ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(point(0., lines)),
+            modifiers,
+            ..ScrollEvent::default()
+        }
+    }
+
+    #[gpui::test]
+    fn the_wheel_pans_the_chart_back_and_now_brings_it_back(cx: &mut TestAppContext) {
+        let (view, cx, chart) = chart_window(cx);
+        assert!(cx.debug_bounds("now").is_none(), "following now");
+        let end = UnixTime::now().0;
+        cx.simulate_event(wheel(chart.center(), 1., Modifiers::none()));
+        let panned = view.read_with(cx, |this, _| this.timeline);
+        #[expect(clippy::cast_precision_loss, reason = "seconds fit in an f64")]
+        let per_px = SPAN_S as f64 / (f64::from(f32::from(chart.size.width)) - LABELS);
+        #[expect(clippy::cast_possible_truncation, reason = "seconds fit in an i64")]
+        let back = (20. * per_px) as i64;
+        let panned_to = panned.end.expect("an end").0;
+        assert!(
+            (end - back..end - back + 5).contains(&panned_to),
+            "a line up goes back from now"
+        );
+        assert_eq!(panned.span_s, None);
+        cx.run_until_parked();
+        let now = cx.debug_bounds("now").expect("a now chip");
+        cx.simulate_click(now.center(), Modifiers::none());
+        view.read_with(cx, |this, _| assert_eq!(this.timeline, Timeline::default()));
+    }
+
+    #[gpui::test]
+    fn shift_with_the_wheel_zooms_and_keeps_following_now(cx: &mut TestAppContext) {
+        let (view, cx, chart) = chart_window(cx);
+        cx.simulate_event(wheel(chart.center(), 5., Modifiers::shift()));
+        view.read_with(cx, |this, _| {
+            let span = this.timeline.span_s.expect("a span");
+            assert!((70_000..71_000).contains(&span), "zoomed in to {span}");
+            assert_eq!(this.timeline.end, None);
+        });
+    }
+
+    #[gpui::test]
+    fn a_drag_across_the_chart_zooms_to_what_it_selected(cx: &mut TestAppContext) {
+        let (view, cx, chart) = chart_window(cx);
+        let (from, to) = (
+            chart.center() - point(px(200.), px(0.)),
+            chart.center() + point(px(100.), px(0.)),
+        );
+        let moment = |view: &gpui::Entity<Dashboard>, cx: &mut gpui::VisualTestContext, at| {
+            view.read_with(cx, |this, _| {
+                let spot = Spot {
+                    x: at - chart.origin.x,
+                    width: chart.size.width,
+                };
+                seconds(this.moment_at(spot).expect("a moment").0)
+            })
+        };
+        let (start, end) = (moment(&view, cx, from.x), moment(&view, cx, to.x));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |this, _| {
+            assert!(this.drag.as_ref().is_some_and(|drag| drag.moved));
+        });
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.timeline.span_s, Some(end.0 - start.0));
+            assert_eq!(this.timeline.end, Some(end));
+            assert!(this.drag.is_none());
+            assert!(this.replay.is_none(), "a drag does not replay");
+        });
     }
 
     #[gpui::test]

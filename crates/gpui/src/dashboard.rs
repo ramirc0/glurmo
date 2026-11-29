@@ -3,16 +3,17 @@
 mod header;
 mod history;
 mod list;
-
-pub use history::SPAN_S;
+mod replay;
 
 use std::rc::Rc;
 
 #[cfg(test)]
 use glurmo_model::AttemptKey;
+use glurmo_model::chart::Timeline;
 use glurmo_model::highlight::Highlight;
 use glurmo_model::layout::Grouping;
 use glurmo_model::palette::{Coloring, Palette};
+use glurmo_model::replay::SPEEDS;
 use glurmo_model::summary::node_groups;
 use glurmo_model::theme::Theme;
 #[cfg(test)]
@@ -22,9 +23,9 @@ use glurmo_model::tip::Tip;
 use glurmo_model::usage::Usage;
 use glurmo_model::{Cluster, Delta, Login, Occupancies, Owner, Snapshot, UnixTime};
 use gpui::{
-    App, Context, DispatchPhase, FocusHandle, IntoElement, MouseMoveEvent, Pixels, Point,
-    ScrollHandle, ScrollStrategy, Size, UniformListScrollHandle, Window, canvas, div, prelude::*,
-    px, rgb,
+    App, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, MouseMoveEvent, Pixels, Point, ScrollHandle, ScrollStrategy, SharedString, Size,
+    Stateful, Task, UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::colors::Colors;
@@ -32,6 +33,8 @@ use crate::jobs::{Listing, Picks};
 use crate::scene::Scene;
 use crate::tiles::Ink;
 use crate::tip::Pointed;
+use history::Drag;
+use replay::Replay;
 
 /// The state of the connection to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +66,8 @@ const GAP: Pixels = px(8.);
 
 /// The whole window.
 pub struct Dashboard {
+    /// The server's address, such as `http://127.0.0.1:8765`.
+    server: String,
     name: String,
     cluster: Cluster,
     occupancy: Occupancies,
@@ -82,22 +87,33 @@ pub struct Dashboard {
     /// The tooltip of what the pointer is on in the tiles.
     tip: Option<Pointed>,
     picks: Picks,
+    /// The page, which takes the replay keys while the search field does not hold focus.
+    page: FocusHandle,
     /// The job list's search field.
     search: FocusHandle,
     listing: Listing,
     list: UniformListScrollHandle,
     /// The job list's columns, which scroll sideways when the panel is too narrow for them.
     table: ScrollHandle,
-    /// Usage over the last day, or why it could not be read.
+    /// Usage around the stretch the history chart shows, or why it could not be read.
     usage: Result<Usage, String>,
+    /// The next read of usage, waiting for the timeline to rest or on its way.
+    usage_read: Option<Task<()>>,
     /// Where the pointer is across the history chart.
     history_pointer: Option<Pixels>,
+    /// What the history chart's timeline was moved to show.
+    timeline: Timeline,
+    /// A press on the history chart, while the button is down.
+    drag: Option<Drag>,
+    /// The replay shown, or `None` while the view is live.
+    replay: Option<Replay>,
 }
 
 impl Dashboard {
-    /// A view with no cluster yet.
-    pub fn new(cx: &App) -> Self {
+    /// A view of the server at `server` with no cluster yet.
+    pub fn new(server: String, cx: &App) -> Self {
         Self {
+            server,
             name: String::new(),
             cluster: Cluster::default(),
             occupancy: Occupancies::new(),
@@ -112,12 +128,17 @@ impl Dashboard {
             highlight: None,
             tip: None,
             picks: Picks::default(),
+            page: cx.focus_handle(),
             search: cx.focus_handle(),
             listing: Listing::default(),
             list: UniformListScrollHandle::new(),
             table: ScrollHandle::new(),
             usage: Ok(Usage::default()),
+            usage_read: None,
             history_pointer: None,
+            timeline: Timeline::default(),
+            drag: None,
+            replay: None,
         }
     }
 
@@ -153,21 +174,26 @@ impl Dashboard {
         self.now = now;
     }
 
-    /// Applies what one read off the stream brought, then works out who holds which cores once.
+    /// Applies what one read off the stream brought, then works out who holds which cores once. While
+    /// a replay has the screen, it goes to the live cluster set aside.
     pub fn take_news(&mut self, news: Vec<News>) {
+        let live = match &mut self.replay {
+            Some(replay) => &mut replay.aside,
+            None => &mut self.cluster,
+        };
         for item in news {
             match item {
                 News::Snapshot(snapshot) => {
                     self.name = snapshot.name;
-                    self.cluster = snapshot.cluster;
+                    *live = snapshot.cluster;
                 }
-                News::Delta(delta) => {
-                    self.cluster.apply(&delta);
-                }
+                News::Delta(delta) => live.apply(&delta),
             }
         }
-        self.occupancy = self.cluster.occupancy();
-        self.refresh();
+        if self.replay.is_none() {
+            self.occupancy = self.cluster.occupancy();
+            self.refresh();
+        }
     }
 
     /// Takes `usage` over the last day, or why it could not be read.
@@ -177,11 +203,14 @@ impl Dashboard {
     }
 
     /// Works out what the tiles and rows show, once per change rather than once per frame. A palette
-    /// that ranks users ranks them by what they held over the history chart's span.
+    /// that ranks users ranks them by what they held over the stretch the history chart shows.
     fn refresh(&mut self) {
         let used = self.usage.as_ref().map_or_else(
             |_| std::collections::HashMap::new(),
-            |usage| usage.totals(usage.to.0 - history::SPAN_S, usage.to.0),
+            |usage| {
+                let shown = self.timeline.stretch(history::SPAN_S, usage);
+                usage.totals(shown.from, shown.from + shown.span_s)
+            },
         );
         self.coloring = self.theme.as_ref().map(|theme| {
             Palette::of_theme(theme).coloring_over(&self.cluster, &self.occupancy, &used)
@@ -215,6 +244,10 @@ impl Dashboard {
             text: window.text_system(),
             highlight: self.highlight.as_ref(),
             opacity: 1.,
+            effects: self
+                .replay
+                .as_ref()
+                .map(|replay| (&replay.reel.effects, replay.playhead.at)),
         };
         let scene = Rc::new(ink.scene(&groups, &board));
         let overflow = (scene.height > panel.height).then_some(scene.height);
@@ -348,6 +381,57 @@ impl Dashboard {
             .track_scroll(&self.tiles)
             .child(board)
     }
+
+    /// While a replay runs, Escape goes back to live, 0 pauses, and 1 to 5 pick a speed. The search
+    /// field keeps the keys it takes.
+    fn press(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if self.replay.is_none() || modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        match keystroke.key.as_str() {
+            "escape" => self.live(cx),
+            "0" => self.play(None, cx),
+            key => {
+                let speed = key
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| SPEEDS.get(n.checked_sub(1)?));
+                if let Some(speed) = speed {
+                    self.play(Some(*speed), cx);
+                }
+            }
+        }
+    }
+}
+
+/// A small control in the theme's mono face, filled in the text color while `on`.
+fn control(id: impl Into<ElementId>, on: bool, colors: &Colors) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(16.))
+        .px(px(6.))
+        .rounded(px(4.))
+        .map(|control| {
+            if on {
+                control.bg(colors.text).text_color(colors.base)
+            } else {
+                control.bg(colors.overlay).text_color(colors.text)
+            }
+        })
+}
+
+/// A control that reads `label` and takes clicks, found in tests by its label.
+fn chip(label: impl Into<SharedString>, on: bool, colors: &Colors) -> Stateful<Div> {
+    let label = label.into();
+    let name = label.to_string();
+    control(label.clone(), on, colors)
+        .cursor_pointer()
+        .debug_selector(|| name)
+        .child(label)
 }
 
 impl Render for Dashboard {
@@ -356,7 +440,16 @@ impl Render for Dashboard {
         let Some(colors) = self.colors.clone() else {
             return page;
         };
-        page.bg(colors.base)
+        if window.focused(cx).is_none() {
+            window.focus(&self.page, cx);
+        }
+        page.track_focus(&self.page)
+            .on_key_down(cx.listener(Self::press))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| window.focus(&this.page, cx)),
+            )
+            .bg(colors.base)
             .text_color(colors.text)
             .font_family(colors.sans.clone())
             .text_size(px(13.))
@@ -372,7 +465,7 @@ impl Render for Dashboard {
                     .child(self.tiles(cx))
                     .child(self.jobs(&colors, window, cx)),
             )
-            .child(Self::history(&colors, cx))
+            .child(self.history(&colors, cx))
             .children(self.tip.as_ref().map(|tip| tip.render(&colors)))
     }
 }

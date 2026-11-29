@@ -21,6 +21,8 @@ pub struct Colors {
     pub text: Rgba,
     /// Trouble, and cores on nodes that are down.
     pub down: Rgba,
+    /// Draining nodes, the queue in the history chart, and the replay badge.
+    pub drain: Rgba,
     /// The users' palette, whose first two colors fill the header's bars.
     pub users: Vec<Rgba>,
     /// The font for labels.
@@ -40,6 +42,7 @@ impl Colors {
             subtle: rgba(&theme.ui.subtle),
             text: rgba(&theme.ui.text),
             down: rgba(&theme.state.down),
+            drain: rgba(&theme.state.drain),
             users: theme.users.iter().map(rgba).collect(),
             sans: theme.fonts.sans.clone(),
             mono: theme.fonts.mono.clone(),

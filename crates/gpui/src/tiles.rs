@@ -2,6 +2,7 @@
 
 use glurmo_model::highlight::Highlight;
 use glurmo_model::palette::Coloring;
+use glurmo_model::replay::{Cell, Effect, Effects};
 use glurmo_model::summary::NodeGroup;
 use glurmo_model::theme::Theme;
 use glurmo_model::tiles::{Board, Chip, Gauges, Label, Rect, Style, Tile, Track, note};
@@ -29,6 +30,8 @@ pub struct Ink<'a> {
     pub highlight: Option<&'a Highlight>,
     /// How opaque everything painted is.
     pub opacity: f32,
+    /// While replaying, the cells that just changed hands, and the playhead.
+    pub effects: Option<(&'a Effects, f64)>,
 }
 
 /// A weight and size of the theme's sans or mono face.
@@ -186,14 +189,56 @@ impl Ink<'_> {
             .cores
             .first()
             .map_or(1., |rect| if rect.w > 6.0 { 2. } else { 1. });
-        for (rect, owner) in tile.cores.iter().zip(cores) {
-            self.fill(scene, *rect, radius, self.cell(*owner, empty));
+        let effects = self
+            .effects
+            .and_then(|(effects, now)| Some((effects.get(&node.name)?, now)));
+        let effect = |cell| {
+            let (cells, now) = effects?;
+            let effect = cells.get(&cell)?;
+            Some((effect, effect.strength(now)?))
+        };
+        for (index, (rect, owner)) in tile.cores.iter().zip(cores).enumerate() {
+            let (rect, color) = self.lit(*rect, *owner, empty, effect(Cell::Core(index)));
+            self.fill(scene, rect, radius, color);
         }
-        for (rect, owner) in tile.gpus.iter().zip(gpus) {
-            self.gpu(scene, *rect, self.cell(*owner, empty), node);
+        for (index, (rect, owner)) in tile.gpus.iter().zip(gpus).enumerate() {
+            let (_, color) = self.lit(*rect, *owner, empty, effect(Cell::Gpu(index)));
+            self.gpu(scene, *rect, color, node);
         }
         if let Some(gauges) = tile.gauges {
             self.gauges(scene, node, gauges);
+        }
+    }
+
+    /// A cell's rectangle and color, with a replay's effect on it at `strength`: a start flashes it
+    /// toward the text color and swells it, and an end leaves the old holder's color fading on a free
+    /// cell.
+    fn lit(
+        &self,
+        rect: Rect,
+        owner: Option<Owner>,
+        empty: Rgba,
+        effect: Option<(&Effect, f64)>,
+    ) -> (Rect, Rgba) {
+        let color = self.cell(owner, empty);
+        #[expect(clippy::cast_possible_truncation, reason = "a fraction")]
+        match effect {
+            Some((effect, strength)) if effect.started && owner.is_some() => {
+                let grow = 1.5 * strength;
+                let swollen = Rect {
+                    x: rect.x - grow,
+                    y: rect.y - grow,
+                    w: rect.w + 2.0 * grow,
+                    h: rect.h + 2.0 * grow,
+                };
+                let text = rgba(&self.theme.ui.text);
+                (swollen, fade(color, text, (1.0 - 0.85 * strength) as f32))
+            }
+            Some((effect, strength)) if !effect.started && owner.is_none() => {
+                let held = painted(self.theme, self.coloring, self.coloring.user(&effect.login));
+                (rect, fade(held, empty, (0.6 * strength) as f32))
+            }
+            _ => (rect, color),
         }
     }
 

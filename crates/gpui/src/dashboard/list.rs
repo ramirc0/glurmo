@@ -10,7 +10,7 @@ use gpui::{
     prelude::*, px, uniform_list,
 };
 
-use super::{Dashboard, GAP};
+use super::{Dashboard, GAP, chip, control};
 use crate::colors::Colors;
 use crate::jobs::{COLUMNS, Kind, Line, Listing, ROW, Table};
 
@@ -173,38 +173,18 @@ impl Dashboard {
                 .font_family(colors.mono.clone())
                 .font_weight(FontWeight::MEDIUM)
         };
-        let control = |id: &'static str, on: bool| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .h(px(16.))
-                .px(px(6.))
-                .rounded(px(4.))
-                .map(|control| {
-                    if on {
-                        control.bg(colors.text).text_color(colors.base)
-                    } else {
-                        control.bg(colors.overlay).text_color(colors.text)
-                    }
-                })
-        };
-        let chip = |label: &'static str, on: bool| {
-            control(label, on)
-                .cursor_pointer()
-                .debug_selector(|| label.to_owned())
-                .child(label)
-        };
         let phase = |label: &'static str, which: Option<Phase>, cx: &mut Context<Self>| {
-            chip(label, self.picks.phase == which).on_click(cx.listener(move |this, _, _, cx| {
-                this.picks.phase = which;
-                this.relist();
-                cx.notify();
-            }))
+            chip(label, self.picks.phase == which, colors).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.picks.phase = which;
+                    this.relist();
+                    cx.notify();
+                },
+            ))
         };
         let focused = self.search.is_focused(window);
         let text = &self.picks.text;
-        let field: Stateful<Div> = control("search", false)
+        let field: Stateful<Div> = control("search", false, colors)
             .w(px(SEARCH))
             .px(px(8.))
             .overflow_hidden()
@@ -233,7 +213,7 @@ impl Dashboard {
                 .child(phase("pending", Some(Phase::Pending), cx)),
             group()
                 .when(self.picks.me.is_some(), |group| {
-                    group.child(chip("mine", self.picks.mine).on_click(cx.listener(
+                    group.child(chip("mine", self.picks.mine, colors).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.picks.mine = !this.picks.mine;
                             this.relist();
@@ -241,13 +221,13 @@ impl Dashboard {
                         },
                     )))
                 })
-                .child(
-                    chip("gpu", self.picks.gpus).on_click(cx.listener(|this, _, _, cx| {
+                .child(chip("gpu", self.picks.gpus, colors).on_click(cx.listener(
+                    |this, _, _, cx| {
                         this.picks.gpus = !this.picks.gpus;
                         this.relist();
                         cx.notify();
-                    })),
-                ),
+                    },
+                ))),
         ]
     }
 
