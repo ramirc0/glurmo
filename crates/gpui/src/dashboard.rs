@@ -15,7 +15,7 @@ use std::time::Duration;
 use glurmo_model::AttemptKey;
 use glurmo_model::chart::{DAY_S, Timeline};
 use glurmo_model::highlight::Highlight;
-use glurmo_model::layout::{Grouping, Layout};
+use glurmo_model::layout::{Grouping, Layout, Path};
 use glurmo_model::library::{after, pick};
 use glurmo_model::palette::{Coloring, Palette};
 use glurmo_model::replay::SPEEDS;
@@ -96,6 +96,10 @@ pub struct Dashboard {
     palettes: BTreeMap<String, Palette>,
     /// The name of the palette asked for. Empty asks for the theme's own user colors.
     palette_name: String,
+    /// The panel the pointer last moved over.
+    pointed: Option<Path>,
+    /// The panel that fills the window in place of the layout, if one does.
+    filled: Option<Path>,
     /// The themes, palettes and layouts, on their way.
     library_read: Option<Task<()>>,
     name: String,
@@ -168,6 +172,8 @@ impl Dashboard {
             theme_name: DEFAULT_THEME.to_owned(),
             palettes: BTreeMap::new(),
             palette_name: String::new(),
+            pointed: None,
+            filled: None,
             library_read: None,
             name: String::new(),
             cluster: Cluster::default(),
@@ -257,6 +263,7 @@ impl Dashboard {
         };
         let span_s = self.history_span_s();
         self.layout_name = name;
+        self.filled = None;
         self.relayout(span_s, cx);
     }
 
@@ -578,8 +585,9 @@ impl Dashboard {
     }
 
     /// While no field holds focus, `l` shows the next layout, `t` the next theme and `p` the next
-    /// palette, the theme's own colors coming after the last. While a replay runs, Escape goes back
-    /// to live, 0 pauses, and 1 to 5 pick a speed.
+    /// palette, the theme's own colors coming after the last. `f` fills the window with the panel
+    /// under the pointer, and `f` or Escape brings the layout back. While a replay runs, Escape goes
+    /// back to live, 0 pauses, and 1 to 5 pick a speed.
     fn press(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -589,6 +597,14 @@ impl Dashboard {
         }
         let replaying = self.replay.is_some();
         match keystroke.key.as_str() {
+            "f" | "escape" if self.filled.is_some() => {
+                self.filled = None;
+                cx.notify();
+            }
+            "f" => {
+                self.filled.clone_from(&self.pointed);
+                cx.notify();
+            }
             "l" => self.next_layout(cx),
             "t" => {
                 let next =

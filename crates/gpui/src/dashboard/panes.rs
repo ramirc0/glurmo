@@ -1,8 +1,11 @@
 //! A layout's split tree as nested flex boxes, sized as the web view sizes them, with each panel in
 //! its place.
 
-use glurmo_model::layout::{Direction, Pane, Size};
-use gpui::{AnyElement, Context, Div, Length, Pixels, Window, div, font, prelude::*, px, relative};
+use glurmo_model::layout::{Direction, Pane, Path, Size};
+use gpui::{
+    AnyElement, Context, Div, Length, MouseMoveEvent, Pixels, Window, div, font, prelude::*, px,
+    relative,
+};
 
 use super::{Dashboard, GAP, LINE, PAD, TEXT};
 use crate::colors::Colors;
@@ -68,19 +71,26 @@ impl Dashboard {
         let text = window.text_system();
         let sans = text.resolve_font(&font(colors.sans.clone()));
         let ch = text.ch_width(sans, TEXT).unwrap_or(TEXT * 0.6);
-        self.pane(&layout.root, ch, colors, window, cx)
+        let filled = self
+            .filled
+            .as_ref()
+            .and_then(|path| Some((layout.root.at(path)?, path.clone())));
+        let (pane, path) = filled.unwrap_or_else(|| (&layout.root, Path::root()));
+        self.pane(pane, &path, ch, colors, window, cx)
     }
 
-    /// The view of `pane` and everything inside it, characters being `ch` wide.
+    /// The view of `pane`, which sits at `path`, and everything inside it, characters being `ch` wide.
+    /// A panel notes when the pointer moves over it, so that `f` can fill the window with it.
     fn pane(
         &self,
         pane: &Pane,
+        path: &Path,
         ch: Pixels,
         colors: &Colors,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match pane {
+        let panel = match pane {
             Pane::Split(direction, children) => {
                 let split = div().flex().size_full().gap(GAP);
                 let split = match direction {
@@ -89,7 +99,8 @@ impl Dashboard {
                 };
                 let slots: Vec<AnyElement> = children
                     .iter()
-                    .map(|(size, child)| {
+                    .enumerate()
+                    .map(|(index, (size, child))| {
                         let rule = Flex::of(*size, *direction, ch);
                         div()
                             .flex()
@@ -98,11 +109,11 @@ impl Dashboard {
                             .flex_grow(rule.grow)
                             .flex_shrink(rule.shrink)
                             .flex_basis(rule.basis)
-                            .child(self.pane(child, ch, colors, window, cx))
+                            .child(self.pane(child, &path.child(index), ch, colors, window, cx))
                             .into_any_element()
                     })
                     .collect();
-                split.children(slots).into_any_element()
+                return split.children(slots).into_any_element();
             }
             Pane::Header => self.header(colors).into_any_element(),
             Pane::Tiles { group } => self.tiles(*group, cx).into_any_element(),
@@ -116,7 +127,20 @@ impl Dashboard {
             Pane::Ticker => self.ticker(colors, window, cx).into_any_element(),
             Pane::Mine => self.mine(colors, window, cx).into_any_element(),
             Pane::Keys => keys(colors).into_any_element(),
-        }
+        };
+        let path = path.clone();
+        div()
+            .flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, _| {
+                if this.pointed.as_ref() != Some(&path) {
+                    this.pointed = Some(path.clone());
+                }
+            }))
+            .child(panel)
+            .into_any_element()
     }
 }
 
@@ -154,6 +178,7 @@ fn keys(colors: &Colors) -> Div {
         .child(key("t", "theme"))
         .child(key("p", "palette"))
         .child(key("l", "layout"))
+        .child(key("f", "fill the window"))
         .child(key("1–5", "replay speed"))
         .child(key("0", "pause"))
         .child(key("esc", "live"))
@@ -226,6 +251,25 @@ mod tests {
         assert_eq!(listed(&view, cx), 0, "tui has no job list");
         cx.simulate_keystrokes("l l l");
         assert!(listed(&view, cx) > 0, "back to jobs");
+    }
+
+    #[gpui::test]
+    fn f_fills_the_window_with_the_panel_under_the_pointer(cx: &mut TestAppContext) {
+        let (_, cx) = window(cx);
+        let history = cx.debug_bounds("history").expect("a history chart");
+        cx.simulate_mouse_move(history.center(), None, gpui::Modifiers::none());
+        for leave in ["f", "escape"] {
+            cx.simulate_keystrokes("f");
+            let filled = cx.debug_bounds("history").expect("a history chart");
+            assert!(filled.size.height > px(800.), "{filled:?}");
+            assert!(cx.debug_bounds("search").is_none(), "the job list is gone");
+            cx.simulate_keystrokes(leave);
+            assert_eq!(
+                cx.debug_bounds("history"),
+                Some(history),
+                "{leave} brings the layout back"
+            );
+        }
     }
 
     #[gpui::test]

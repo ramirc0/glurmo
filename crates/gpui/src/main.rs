@@ -140,7 +140,8 @@ Follows the glurmo server at SERVER, by default http://127.0.0.1:8765, in a wind
   --speed SPEED   plays the replay at SPEED seconds of history per second, else paused
   -h, --help      prints this
 
-l steps through the layouts, t through the themes and p through the palettes. While a replay
+l steps through the layouts, t through the themes and p through the palettes. f fills the
+window with the panel under the pointer, and f or Escape brings the layout back. While a replay
 runs, Escape goes back to live, 0 pauses, and 1 to 5 pick 1, 10, 60, 600 or 3600 seconds of
 history per second.";
 
