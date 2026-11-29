@@ -45,54 +45,6 @@ pub fn edit(state: State, change: impl FnOnce(&mut Pane)) {
     });
 }
 
-/// The kind of pane, as the layout files name it.
-fn kind(pane: &Pane) -> &'static str {
-    match pane {
-        Pane::Split(..) => "Split",
-        Pane::Header => "Header",
-        Pane::Keys => "Keys",
-        Pane::Tiles { .. } => "Tiles",
-        Pane::Users => "Users",
-        Pane::Groups => "Groups",
-        Pane::Queue { .. } => "Queue",
-        Pane::Partitions => "Partitions",
-        Pane::Nodes => "Nodes",
-        Pane::History { .. } => "History",
-        Pane::Mine => "Mine",
-        Pane::Jobs => "Jobs",
-        Pane::Ticker => "Ticker",
-    }
-}
-
-/// The pane's kind and options in a few words.
-pub fn label(pane: &Pane) -> String {
-    match pane {
-        Pane::Split(Direction::Horizontal, children) => format!("{} side by side", children.len()),
-        Pane::Split(Direction::Vertical, children) => format!("{} stacked", children.len()),
-        Pane::Tiles { group } => format!("Tiles by {}", words(*group)),
-        Pane::Queue {
-            by: QueueBy::Partition,
-        } => "Queue by partition".to_owned(),
-        Pane::Queue { by: QueueBy::Login } => "Queue by user".to_owned(),
-        Pane::History {
-            span: Span::Hours(hours),
-            ..
-        } => format!("History, {hours} h"),
-        Pane::History {
-            span: Span::Days(days),
-            ..
-        } => format!("History, {days} d"),
-        other => kind(other).to_owned(),
-    }
-}
-
-fn words(group: Grouping) -> &'static str {
-    match group {
-        Grouping::Hardware => "hardware",
-        Grouping::Partition => "partition",
-    }
-}
-
 /// What the sidebar needs to know to choose its controls. It changes far less often than the
 /// layout, so controls are not rebuilt, and do not lose focus, on every edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,7 +229,7 @@ pub fn LayoutPanel() -> impl IntoView {
         state.draft_layout.with(|draft| {
             let pane = at(&draft.as_ref()?.root, &path)?;
             Some(Picked {
-                kind: kind(pane),
+                kind: pane.kind(),
                 path,
             })
         })
@@ -355,7 +307,7 @@ fn PaneControls(picked: Picked) -> impl IntoView {
             let name = move || {
                 state.draft_layout.with(|draft| {
                     draft.as_ref().and_then(|layout| {
-                        shown.with_value(|step| at(&layout.root, step).map(label))
+                        shown.with_value(|step| at(&layout.root, step).map(Pane::label))
                     })
                 })
             };
@@ -530,16 +482,16 @@ fn PanelControl(
     };
     let choose = move |event: leptos::ev::Event| {
         let chosen = event_target_value(&event);
-        if let Some(new) = PANELS.iter().find(|panel| kind(panel) == chosen) {
+        if let Some(new) = PANELS.iter().find(|panel| panel.kind() == chosen) {
             replace(new.clone());
         }
     };
     let kinds = PANELS
         .iter()
         .map(|panel| {
-            let name = kind(panel);
+            let name = panel.kind();
             view! {
-                <option value=name selected=move || pane().is_some_and(|pane| kind(&pane) == name)>
+                <option value=name selected=move || pane().is_some_and(|pane| pane.kind() == name)>
                     {name}
                 </option>
             }
@@ -658,7 +610,7 @@ mod tests {
 
     #[test]
     fn every_panel_has_its_own_kind() {
-        let mut kinds: Vec<_> = PANELS.iter().map(kind).collect();
+        let mut kinds: Vec<_> = PANELS.iter().map(Pane::kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
         assert_eq!(kinds.len(), PANELS.len());
@@ -677,24 +629,5 @@ mod tests {
             assert_eq!(size_of(kind, value), size);
         }
         assert_eq!(size_of("Percentage", 250), Size::Percentage(100));
-    }
-
-    #[test]
-    fn labels_say_the_options() {
-        assert_eq!(
-            label(&Pane::History {
-                span: Span::Days(7),
-                stack: StackBy::Biggest,
-            }),
-            "History, 7 d"
-        );
-        assert_eq!(label(&Pane::Queue { by: QueueBy::Login }), "Queue by user");
-        assert_eq!(
-            label(&Pane::Split(
-                Direction::Horizontal,
-                vec![(Size::Fill(1), Pane::Users)]
-            )),
-            "1 side by side"
-        );
     }
 }

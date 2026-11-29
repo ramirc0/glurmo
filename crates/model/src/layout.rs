@@ -79,6 +79,69 @@ pub enum Pane {
 }
 
 impl Pane {
+    /// The kind of pane, as layout files name it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Pane, QueueBy};
+    ///
+    /// assert_eq!(Pane::Queue { by: QueueBy::Login }.kind(), "Queue");
+    /// ```
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Split(..) => "Split",
+            Self::Header => "Header",
+            Self::Keys => "Keys",
+            Self::Tiles { .. } => "Tiles",
+            Self::Users => "Users",
+            Self::Groups => "Groups",
+            Self::Queue { .. } => "Queue",
+            Self::Partitions => "Partitions",
+            Self::Nodes => "Nodes",
+            Self::History { .. } => "History",
+            Self::Mine => "Mine",
+            Self::Jobs => "Jobs",
+            Self::Ticker => "Ticker",
+        }
+    }
+
+    /// The pane's kind and options in a few words.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use glurmo_model::layout::{Direction, Pane, QueueBy, Size, Span, StackBy};
+    ///
+    /// let week = Pane::History { span: Span::Days(7), stack: StackBy::Biggest };
+    /// assert_eq!(week.label(), "History, 7 d");
+    /// assert_eq!(Pane::Queue { by: QueueBy::Login }.label(), "Queue by user");
+    /// let split = Pane::Split(Direction::Horizontal, vec![(Size::Fill(1), Pane::Users)]);
+    /// assert_eq!(split.label(), "1 side by side");
+    /// ```
+    pub fn label(&self) -> String {
+        match self {
+            Self::Split(Direction::Horizontal, children) => {
+                format!("{} side by side", children.len())
+            }
+            Self::Split(Direction::Vertical, children) => format!("{} stacked", children.len()),
+            Self::Tiles { group } => format!("Tiles by {}", group.words()),
+            Self::Queue {
+                by: QueueBy::Partition,
+            } => "Queue by partition".to_owned(),
+            Self::Queue { by: QueueBy::Login } => "Queue by user".to_owned(),
+            Self::History {
+                span: Span::Hours(hours),
+                ..
+            } => format!("History, {hours} h"),
+            Self::History {
+                span: Span::Days(days),
+                ..
+            } => format!("History, {days} d"),
+            other => other.kind().to_owned(),
+        }
+    }
+
     /// The longest span of the history panels in this pane and those inside it, in seconds, or `None`
     /// when it holds none.
     ///
@@ -202,6 +265,16 @@ pub enum StackBy {
     Biggest,
     /// By login.
     Name,
+}
+
+impl Grouping {
+    /// The grouping in a word, lowercase.
+    fn words(self) -> &'static str {
+        match self {
+            Self::Hardware => "hardware",
+            Self::Partition => "partition",
+        }
+    }
 }
 
 impl StackBy {

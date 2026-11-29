@@ -5,7 +5,7 @@
 use glurmo_model::layout::{Direction, Pane, Size};
 use leptos::prelude::*;
 
-use crate::builder::{Cover, Grip, label};
+use crate::builder::{Cover, Grip};
 use crate::history::History;
 use crate::jobs::Jobs;
 use crate::panels::{Groups, Header, Keys, Mine, Nodes, Partitions, Queue, Ticker, Users};
@@ -17,7 +17,7 @@ use crate::tree::Path;
 pub fn pane(pane: Pane, path: Path, editing: bool) -> AnyView {
     let Pane::Split(direction, children) = pane else {
         let state = expect_context::<State>();
-        let cover = editing.then(|| view! { <Cover tag=label(&pane) path=path.clone()/> });
+        let cover = editing.then(|| view! { <Cover tag=pane.label() path=path.clone()/> });
         return view! {
             <div class="leaf" on:pointerenter=move |_| state.pointed.set_value(Some(path.clone()))>
                 {panel(&pane)}
